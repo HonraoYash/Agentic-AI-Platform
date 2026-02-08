@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus } from 'lucide-react';
+import { MoreVertical, Plus, Trash2 } from 'lucide-react';
 import clsx from 'clsx';
 import type { Agent, Conversation } from '../types';
 
@@ -8,6 +8,7 @@ interface ConversationsPanelProps {
   currentConversationId: string | null;
   onConversationSelect: (id: string) => void;
   onNewConversation: (agentId: number) => void;
+  onDeleteConversation: (id: string) => void;
   agents: Agent[];
   loading?: boolean;
 }
@@ -17,10 +18,12 @@ const ConversationsPanel: React.FC<ConversationsPanelProps> = ({
   currentConversationId,
   onConversationSelect,
   onNewConversation,
+  onDeleteConversation,
   agents,
   loading = false,
 }) => {
   const [selectedAgentId, setSelectedAgentId] = useState<string>('');
+  const [menuConversationId, setMenuConversationId] = useState<string | null>(null);
 
   const handleAgentSelect = (agentId: string) => {
     setSelectedAgentId(agentId);
@@ -85,24 +88,55 @@ const ConversationsPanel: React.FC<ConversationsPanelProps> = ({
               filteredConversations.map((conversation) => {
                 const preview = conversation.messages[0]?.content?.substring(0, 50) || 'New Conversation';
                 return (
-                  <button
+                  <div
                     key={conversation.id}
-                    onClick={() => onConversationSelect(conversation.id)}
                     className={clsx(
-                      'w-full text-left px-3 py-2 rounded-lg transition-colors text-sm',
+                      'w-full text-left px-3 py-2 rounded-lg transition-colors text-sm relative',
                       currentConversationId === conversation.id
                         ? 'bg-gray-800 text-white'
                         : 'text-gray-400 hover:bg-gray-800 hover:text-white'
                     )}
-                    title={conversation.agentName}
                   >
-                    <div className="font-medium truncate mb-1">
-                      {preview}
-                    </div>
-                    <div className="text-xs text-gray-500">
-                      {new Date(conversation.updatedAt).toLocaleDateString()}
-                    </div>
-                  </button>
+                    <button
+                      onClick={() => onConversationSelect(conversation.id)}
+                      className="w-full text-left pr-8"
+                      title={conversation.agentName}
+                    >
+                      <div className="font-medium truncate mb-1">
+                        {preview}
+                      </div>
+                      <div className="text-xs text-gray-500">
+                        {new Date(conversation.updatedAt).toLocaleDateString()}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setMenuConversationId((prev) => (prev === conversation.id ? null : conversation.id));
+                      }}
+                      className="absolute top-2 right-2 p-1 text-gray-400 hover:text-white hover:bg-gray-700 rounded"
+                      aria-label="Conversation options"
+                    >
+                      <MoreVertical size={16} />
+                    </button>
+                    {menuConversationId === conversation.id && (
+                      <div className="absolute right-2 top-9 z-10 bg-gray-900 border border-gray-700 rounded-lg shadow-lg overflow-hidden min-w-36">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setMenuConversationId(null);
+                            onDeleteConversation(conversation.id);
+                          }}
+                          className="w-full text-left px-3 py-2 text-sm text-red-400 hover:bg-gray-800 flex items-center gap-2"
+                        >
+                          <Trash2 size={14} />
+                          <span>Delete chat</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 );
               })
             )}
@@ -114,7 +148,6 @@ const ConversationsPanel: React.FC<ConversationsPanelProps> = ({
 };
 
 export default ConversationsPanel;
-
 
 
 

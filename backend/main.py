@@ -3,7 +3,7 @@ from fastapi import FastAPI, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 from app.core.database import engine, Base, get_db
-from app.api import agents, tools, chat, models
+from app.api import agents, tools, chat, models, assets
 from app.api.websocket import websocket_endpoint
 
 # Create database tables
@@ -36,6 +36,7 @@ app.include_router(agents.router, prefix=settings.API_V1_PREFIX)
 app.include_router(tools.router, prefix=settings.API_V1_PREFIX)
 app.include_router(chat.router, prefix=settings.API_V1_PREFIX)
 app.include_router(models.router, prefix=settings.API_V1_PREFIX)
+app.include_router(assets.router, prefix=settings.API_V1_PREFIX)
 
 # WebSocket endpoint
 @app.websocket("/ws/chat")
@@ -63,4 +64,3 @@ async def root():
 async def health():
     """Health check endpoint."""
     return {"status": "healthy"}
-

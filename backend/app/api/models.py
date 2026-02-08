@@ -28,6 +28,11 @@ async def get_available_models():
     # Predefined list of recommended models
     models = [
         {"id": "llama3.2", "name": "Llama 3.2", "provider": "Ollama"},
+        {"id": "gemini-2.5-pro", "name": "Gemini 2.5 Pro", "provider": "Google AI"},
+        {"id": "gemini-2.5-flash", "name": "Gemini 2.5 Flash", "provider": "Google AI"},
+        {"id": "gemini-1.5-flash", "name": "Gemini 1.5 Flash", "provider": "Google AI"},
+        {"id": "bedrock:us.amazon.nova-2-lite-v1:0", "name": "Amazon Nova 2 Lite (Bedrock)", "provider": "AWS Bedrock"},
+        {"id": "bedrock:us.amazon.nova-pro-v1:0", "name": "Amazon Nova Pro (Bedrock)", "provider": "AWS Bedrock"},
         {"id": "claude-sonnet-3.5", "name": "Claude Sonnet 3.5", "provider": "Anthropic"},
         {"id": "gpt-4", "name": "GPT-4", "provider": "OpenAI"},
     ]
@@ -49,7 +54,6 @@ async def get_available_models():
         pass  # If Ollama is not available, use defaults
     
     return {"models": models}
-
 
 
 

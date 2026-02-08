@@ -73,6 +73,15 @@ export const conversationStorage = {
     return conversationStorage.save(conversation);
   },
 
+  // Delete a single message from a conversation
+  deleteMessage: (conversationId: string, messageId: string): Conversation | null => {
+    const conversation = conversationStorage.getById(conversationId);
+    if (!conversation) return null;
+    conversation.messages = conversation.messages.filter((msg) => msg.id !== messageId);
+    conversation.updatedAt = new Date().toISOString();
+    return conversationStorage.save(conversation);
+  },
+
   // Delete a conversation
   delete: (id: string): boolean => {
     try {
@@ -108,7 +117,6 @@ export const conversationStorage = {
     localStorage.removeItem(CURRENT_CONVERSATION_KEY);
   },
 };
-
 
 
 

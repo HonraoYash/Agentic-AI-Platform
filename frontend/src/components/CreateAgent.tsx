@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { Save, Loader2 } from 'lucide-react';
+import { Save, Loader2, Brain } from 'lucide-react';
 import { agentsAPI, toolsAPI, chatAPI, modelsAPI } from '../services/api';
 import AgentsPanel from './AgentsPanel';
-import type { Agent, Tool } from '../types';
+import TraceModal from './TraceModal';
+import type { Agent, Tool, ChatTraceStep } from '../types';
 
 interface CreateAgentProps {
   onAgentCreated?: (agent: Agent) => void;
@@ -25,6 +26,8 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
   const [testQuestion, setTestQuestion] = useState('');
   const [testResponse, setTestResponse] = useState('');
   const [testLoading, setTestLoading] = useState(false);
+  const [testTrace, setTestTrace] = useState<ChatTraceStep[] | null>(null);
+  const [showTraceModal, setShowTraceModal] = useState(false);
   
   const [models, setModels] = useState<Model[]>([]);
   const [tools, setTools] = useState<Tool[]>([]);
@@ -33,6 +36,22 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
   const [agentsLoading, setAgentsLoading] = useState(true);
+
+  const sanitizeAssistantContent = (content: string): string => {
+    let cleaned = String(content || '')
+      .replace(/^\s*\[TOOL_CALL:[^\]]+\](?:\s*\|\s*\{[^}]*\})?\s*$/gim, '')
+      .replace(/\[TOOL RESULT\]/g, '')
+      .replace(/^Based on the above instructions, answer the user's questions below\.?\s*$/gim, '')
+      .replace(/^.*(?:I['’]m fetching the latest context|I['’]m retrieving the latest information|One moment please|Please wait a moment).*$\n?/gim, '')
+      .replace(/^\s*\*\*(?:Action|Purpose|Response)\*\*:\s*.*$\n?/gim, '')
+      .replace(/^.*(?:Invoking the "Google Trends" tool|Let me fetch the current trending topics).*$\n?/gim, '')
+      .replace(/^\s*\|\s*\{[^}]+\}\s*\|\s*Why is it trending\??\s*$/gim, '')
+      .trim();
+    if (/"tool"\s*:/.test(cleaned) && /"result"\s*:/.test(cleaned) && cleaned.trim().startsWith('[')) {
+      cleaned = '';
+    }
+    return cleaned || 'No response generated';
+  };
 
   useEffect(() => {
     loadModels();
@@ -71,6 +90,11 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
       // Fallback models
       const fallbackModels = [
         { id: 'llama3.2', name: 'Llama 3.2', provider: 'Ollama' },
+        { id: 'gemini-2.5-pro', name: 'Gemini 2.5 Pro', provider: 'Google AI' },
+        { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', provider: 'Google AI' },
+        { id: 'gemini-1.5-flash', name: 'Gemini 1.5 Flash', provider: 'Google AI' },
+        { id: 'bedrock:us.amazon.nova-2-lite-v1:0', name: 'Amazon Nova 2 Lite (Bedrock)', provider: 'AWS Bedrock' },
+        { id: 'bedrock:us.amazon.nova-pro-v1:0', name: 'Amazon Nova Pro (Bedrock)', provider: 'AWS Bedrock' },
         { id: 'claude-sonnet-3.5', name: 'Claude Sonnet 3.5', provider: 'Anthropic' },
         { id: 'gpt-4', name: 'GPT-4', provider: 'OpenAI' },
       ];
@@ -311,73 +335,20 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
 
     setTestLoading(true);
     setTestResponse('');
-    
-    try {
-      // Ensure proper message format
-      const messages = [
-        { 
-          role: 'user' as const, 
-          content: String(testQuestion || '') 
-        }
-      ];
 
-      let response = '';
-      
-      // Try WebSocket first, fallback to SSE, then to non-streaming
-      try {
-        const ws = chatAPI.createWebSocket(
-          agentToTest.id,
-          messages,
-          (chunk: string) => {
-            response += chunk;
-            setTestResponse(response);
-          },
-          (error: Error) => {
-            console.error('WebSocket error, trying SSE:', error);
-            // Fallback to SSE
-            chatAPI.chatStream(agentToTest.id, messages, (chunk: string) => {
-              response += chunk;
-              setTestResponse(response);
-            }).catch((sseError: any) => {
-              console.error('SSE error, trying non-streaming:', sseError);
-              // Final fallback to non-streaming
-              chatAPI.chat(agentToTest.id, messages).then((result) => {
-                setTestResponse(result.response);
-              }).catch((finalError: any) => {
-                setTestResponse(`Error: ${finalError.response?.data?.detail || finalError.message}`);
-              }).finally(() => {
-                setTestLoading(false);
-              });
-            });
-          },
-          () => {
-            setTestResponse(response);
-            setTestLoading(false);
-          }
-        );
-      } catch (wsError) {
-        // If WebSocket creation fails, use SSE
-        try {
-          await chatAPI.chatStream(agentToTest.id, messages, (chunk: string) => {
-            response += chunk;
-            setTestResponse(response);
-          });
-          setTestResponse(response);
-        } catch (sseError: any) {
-          // Final fallback to non-streaming
-          try {
-            const result = await chatAPI.chat(agentToTest.id, messages);
-            setTestResponse(result.response);
-          } catch (finalError: any) {
-            console.error('All methods failed:', finalError);
-            setTestResponse(`Error: ${finalError.response?.data?.detail || finalError.message}`);
-          }
-        }
-        setTestLoading(false);
+    const messages = [{ role: 'user' as const, content: String(testQuestion || '') }];
+
+    try {
+      const result = await chatAPI.chat(agentToTest.id, messages, { include_trace: true });
+      setTestResponse(sanitizeAssistantContent(result.response));
+      if (result.trace && result.trace.length > 0) {
+        setTestTrace(result.trace);
       }
     } catch (error: any) {
       console.error('Error testing agent:', error);
       setTestResponse(`Error: ${error.response?.data?.detail || error.message || 'Unknown error'}`);
+      setTestTrace(null);
+    } finally {
       setTestLoading(false);
     }
   };
@@ -605,7 +576,7 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
                 />
                 <button
                   onClick={handleTest}
-                  disabled={!testQuestion.trim() || !currentAgent || testLoading}
+                  disabled={!testQuestion.trim() || testLoading}
                   className="mt-4 px-6 py-3 bg-primary-600 hover:bg-primary-700 disabled:bg-gray-700 disabled:cursor-not-allowed text-white rounded-lg transition-colors font-medium flex items-center justify-center gap-2"
                 >
                   {testLoading ? (
@@ -621,17 +592,27 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
 
               {/* Right: Response */}
               <div className="flex flex-col">
-                <label className="block text-sm font-medium text-gray-300 mb-2">
-                  Agent Response
-                </label>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="block text-sm font-medium text-gray-300">
+                    Agent Response
+                  </label>
+                  {testTrace && testTrace.length > 0 && (
+                    <button
+                      onClick={() => setShowTraceModal(true)}
+                      className="flex items-center gap-2 px-3 py-1.5 text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg transition-colors"
+                      title="View agent thinking & traces"
+                    >
+                      <Brain size={16} />
+                      View traces
+                    </button>
+                  )}
+                </div>
                 <div className="flex-1 bg-gray-800 text-white px-4 py-3 rounded-lg border border-gray-700 overflow-y-auto">
                   {testResponse ? (
                     <div className="whitespace-pre-wrap">{testResponse}</div>
                   ) : (
                     <div className="text-gray-500">
-                      {currentAgent
-                        ? 'Enter a test question and click "Test Agent"'
-                        : 'Please save an agent first before testing'}
+                      Enter a test question and click &quot;Test Agent&quot;
                     </div>
                   )}
                 </div>
@@ -641,9 +622,12 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
         )}
       </div>
       </div>
+
+      {showTraceModal && testTrace && (
+        <TraceModal trace={testTrace} onClose={() => setShowTraceModal(false)} />
+      )}
     </div>
   );
 };
 
 export default CreateAgent;
-

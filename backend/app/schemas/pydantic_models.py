@@ -76,6 +76,25 @@ class ToolResponse(ToolBase):
         from_attributes = True
 
 
+class ToolInvokeRequest(BaseModel):
+    """Schema for tool invocation request."""
+    parameters: Optional[Dict[str, Any]] = None  # e.g., {"geo": "US"} for Google Trends
+
+
+class AvailableBuiltinTool(BaseModel):
+    """Schema for available built-in tool template."""
+    name: str
+    description: str
+    parameters: Optional[Dict[str, Any]] = None
+
+
+class CreateBuiltinToolRequest(BaseModel):
+    """Schema for creating a built-in tool from template."""
+    builtin_name: str = Field(..., description="Name of built-in tool, e.g. 'Google Trends'")
+    name: Optional[str] = Field(None, description="Custom display name for the tool (defaults to builtin_name)")
+    agent_id: Optional[int] = None  # Connect to agent immediately if provided
+
+
 # Chat Schemas
 class ChatMessage(BaseModel):
     """Schema for chat message."""
@@ -88,12 +107,21 @@ class ChatRequest(BaseModel):
     agent_id: int
     messages: List[ChatMessage]
     stream: bool = False
+    include_trace: bool = False  # When True, response includes full execution trace
+
+
+class ChatTraceStep(BaseModel):
+    """Single step in agent execution trace."""
+    type: str  # "user_input" | "agent_response" | "tool_call" | "tool_result" | "system"
+    content: str
+    label: Optional[str] = None  # Human-readable label
 
 
 class ChatResponse(BaseModel):
     """Schema for chat response."""
     response: str
     agent_id: int
+    trace: Optional[List[ChatTraceStep]] = None  # Full execution trace when include_trace=True
 
 
 

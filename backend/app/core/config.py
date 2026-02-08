@@ -24,13 +24,23 @@ class Settings(BaseSettings):
     # Security
     SECRET_KEY: str = "your-secret-key-change-in-production"
     
+    # SerpAPI (for Google Trends and other search tools)
+    SERPAPI_API_KEY: Optional[str] = None
+
+    # Google AI (Gemini) - get key from https://aistudio.google.com/apikey
+    GOOGLE_API_KEY: Optional[str] = None
+
+    # AWS Bedrock
+    AWS_REGION: str = "us-east-1"
+    AWS_ACCESS_KEY_ID: Optional[str] = None
+    AWS_SECRET_ACCESS_KEY: Optional[str] = None
+    AWS_SESSION_TOKEN: Optional[str] = None
+    
     class Config:
         env_file = ".env"
         case_sensitive = True
 
 
 settings = Settings()
-
-
 
 

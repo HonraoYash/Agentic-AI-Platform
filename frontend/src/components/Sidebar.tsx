@@ -22,7 +22,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     <div className="w-64 h-screen bg-gray-900 border-r border-gray-800 flex flex-col">
       {/* Sidebar Header */}
       <div className="p-4 border-b border-gray-800">
-        <h1 className="text-xl font-bold text-white">Agentic Chatbot</h1>
+        <h1 className="text-xl font-bold text-white">Marketing SaaS</h1>
       </div>
 
       {/* Tabs */}

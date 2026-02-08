@@ -3,6 +3,7 @@ import type { Agent, Tool, ChatMessage, ChatResponse } from '../types';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
 const WS_BASE_URL = import.meta.env.VITE_WS_BASE_URL || 'ws://localhost:8000';
+export const API_ORIGIN = API_BASE_URL.replace(/\/api\/v1\/?$/, '');
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -21,12 +22,24 @@ export const agentsAPI = {
   delete: (id: number): Promise<AxiosResponse<void>> => api.delete(`/agents/${id}`),
 };
 
+// Available built-in tool template (for creation)
+export interface AvailableBuiltinTool {
+  name: string;
+  description: string;
+  parameters?: Record<string, unknown>;
+}
+
 // Tools API
 export const toolsAPI = {
   getAll: (): Promise<AxiosResponse<Tool[]>> => api.get('/tools/'),
   getBuiltin: (): Promise<AxiosResponse<Tool[]>> => api.get('/tools/builtin'),
+  getAvailableBuiltin: (): Promise<AxiosResponse<AvailableBuiltinTool[]>> => api.get('/tools/available-builtin'),
+  createBuiltin: (data: { builtin_name: string; name?: string; agent_id?: number }): Promise<AxiosResponse<Tool>> =>
+    api.post('/tools/create-builtin', data),
   getByAgent: (agentId: number): Promise<AxiosResponse<Tool[]>> => api.get(`/tools/agent/${agentId}`),
   getById: (id: number): Promise<AxiosResponse<Tool>> => api.get(`/tools/${id}`),
+  invoke: (id: number, parameters?: Record<string, unknown>): Promise<AxiosResponse<Record<string, unknown>>> =>
+    api.post(`/tools/${id}/invoke`, { parameters: parameters || {} }),
   create: (data: Partial<Tool>): Promise<AxiosResponse<Tool>> => api.post('/tools/', data),
   update: (id: number, data: Partial<Tool>): Promise<AxiosResponse<Tool>> => api.put(`/tools/${id}`, data),
   delete: (id: number): Promise<AxiosResponse<void>> => api.delete(`/tools/${id}`),
@@ -38,13 +51,30 @@ export const modelsAPI = {
   getOllamaModels: () => api.get('/models/ollama'),
 };
 
+// Assets API
+export const assetsAPI = {
+  uploadImage: async (file: File): Promise<{ image_id: string; url: string; filename: string }> => {
+    const form = new FormData();
+    form.append('file', file);
+    const response = await api.post('/assets/upload-image', form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return response.data;
+  },
+};
+
 // Chat API with WebSocket support
 export const chatAPI = {
-  chat: async (agentId: number, messages: ChatMessage[]): Promise<ChatResponse> => {
+  chat: async (
+    agentId: number,
+    messages: ChatMessage[],
+    options?: { include_trace?: boolean }
+  ): Promise<ChatResponse> => {
     const response = await api.post<ChatResponse>('/chat/', {
       agent_id: agentId,
       messages,
       stream: false,
+      include_trace: options?.include_trace ?? true,
     });
     return response.data;
   },
@@ -141,4 +171,3 @@ export const chatAPI = {
 };
 
 export default api;
-

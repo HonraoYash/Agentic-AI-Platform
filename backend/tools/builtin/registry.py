@@ -1,0 +1,105 @@
+"""Registry of built-in tool implementations.
+
+Maps built-in tool names (as stored in the Tool model) to executable functions.
+When an agent invokes a built-in tool, we look up the name here and run the function.
+"""
+from typing import Any, Callable
+
+from tools.builtin.google_trends import execute_google_trends
+from tools.builtin.nano_banana import execute_nano_banana
+from tools.builtin.trend_context_search import execute_trend_context_search
+
+# Canonical name for the Google Trends tool - must match what users create in DB
+GOOGLE_TRENDS_NAME = "Google Trends"
+TREND_CONTEXT_SEARCH_NAME = "Trend Context Search"
+NANO_BANANA_NAME = "Nano Banana"
+
+# Registry: tool name -> (description, parameters_schema, execute_fn)
+BUILTIN_TOOL_REGISTRY: dict[str, tuple[str, dict[str, Any], Callable[..., dict]]] = {
+    GOOGLE_TRENDS_NAME: (
+        "Fetches recent trending searches from Google Trends for a given region (e.g., US, GB), capped at top 20.",
+        {
+            "type": "object",
+            "properties": {
+                "geo": {"type": "string", "description": "Geographic region code (e.g., US, GB)", "default": "US"},
+                "limit": {
+                    "type": "integer",
+                    "description": "Number of trends to return (max 20).",
+                    "default": 20,
+                    "minimum": 1,
+                    "maximum": 20,
+                },
+            },
+        },
+        execute_google_trends,
+    ),
+    TREND_CONTEXT_SEARCH_NAME: (
+        "Searches recent web context for a trend keyword and returns compact evidence snippets.",
+        {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Trend/topic keyword to investigate."},
+                "geo": {"type": "string", "description": "Country code for search context (e.g., us, gb).", "default": "us"},
+                "language": {"type": "string", "description": "Search language code (e.g., en).", "default": "en"},
+                "max_results": {
+                    "type": "integer",
+                    "description": "How many results to return (max 8).",
+                    "default": 5,
+                    "minimum": 1,
+                    "maximum": 8,
+                },
+                "time_period": {
+                    "type": "string",
+                    "description": "Recency filter: day, week, month, none.",
+                    "default": "day",
+                    "enum": ["day", "week", "month", "none"],
+                },
+            },
+            "required": ["query"],
+        },
+        execute_trend_context_search,
+    ),
+    NANO_BANANA_NAME: (
+        "Edits an uploaded image using an agent-generated prompt and returns a generated image URL.",
+        {
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string", "description": "Editing instruction prompt."},
+                "image_id": {"type": "string", "description": "Uploaded/generated image id to edit (optional)."},
+                "model": {
+                    "type": "string",
+                    "description": "Gemini image model id.",
+                    "default": "gemini-2.5-flash-image",
+                },
+            },
+            "required": ["prompt"],
+        },
+        execute_nano_banana,
+    ),
+}
+
+
+def get_builtin_tool_executor(name: str) -> Callable[..., dict] | None:
+    """Get the executor function for a built-in tool by name."""
+    entry = BUILTIN_TOOL_REGISTRY.get(name)
+    return entry[2] if entry else None
+
+
+def get_builtin_tool_schema(name: str) -> dict[str, Any] | None:
+    """Get the parameters schema for a built-in tool."""
+    entry = BUILTIN_TOOL_REGISTRY.get(name)
+    return entry[1] if entry else None
+
+
+def get_builtin_tool_description(name: str) -> str | None:
+    """Get the description for a built-in tool."""
+    entry = BUILTIN_TOOL_REGISTRY.get(name)
+    return entry[0] if entry else None
+
+
+def list_available_builtin_tools() -> list[dict[str, Any]]:
+    """List all available built-in tools for creation."""
+    return [
+        {"name": name, "description": desc, "parameters": schema}
+        for name, (desc, schema, _) in BUILTIN_TOOL_REGISTRY.items()
+    ]

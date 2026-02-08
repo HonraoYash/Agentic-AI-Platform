@@ -3,6 +3,7 @@ import Sidebar from './components/Sidebar';
 import ConversationsPanel from './components/ConversationsPanel';
 import ChatInterface from './components/ChatInterface';
 import CreateAgent from './components/CreateAgent';
+import CreateTool from './components/CreateTool';
 import { agentsAPI } from './services/api';
 import { conversationStorage } from './services/conversationStorage';
 import type { TabId, Agent, Conversation } from './types';
@@ -60,6 +61,23 @@ function App() {
     conversationStorage.setCurrent(conversationId);
   };
 
+  const handleDeleteConversation = (conversationId: string) => {
+    conversationStorage.delete(conversationId);
+    setConversations((prev) => {
+      const remaining = prev.filter((conv) => conv.id !== conversationId);
+      if (currentConversationId === conversationId) {
+        const nextId = remaining.length > 0 ? remaining[0].id : null;
+        setCurrentConversationId(nextId);
+        if (nextId) {
+          conversationStorage.setCurrent(nextId);
+        } else {
+          conversationStorage.clearCurrent();
+        }
+      }
+      return remaining;
+    });
+  };
+
   const handleMessageUpdate = (updatedConversation: Conversation) => {
     setConversations(prev => {
       const updated = prev.map(conv =>
@@ -87,6 +105,7 @@ function App() {
               currentConversationId={currentConversationId}
               onConversationSelect={handleConversationSelect}
               onNewConversation={handleNewConversation}
+              onDeleteConversation={handleDeleteConversation}
               agents={agents}
               loading={loading}
             />
@@ -107,14 +126,7 @@ function App() {
           />
         );
       case 'tool':
-        return (
-          <div className="flex-1 flex items-center justify-center bg-gray-900">
-            <div className="text-center text-gray-500">
-              <p className="text-lg">Create Tool</p>
-              <p className="text-sm mt-2">This feature will be implemented next</p>
-            </div>
-          </div>
-        );
+        return <CreateTool />;
       default:
         return null;
     }

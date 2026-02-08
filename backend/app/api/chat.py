@@ -4,7 +4,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from typing import AsyncIterator
 from app.core.database import get_db
-from app.schemas.pydantic_models import ChatRequest, ChatResponse, ChatMessage
+from app.schemas.pydantic_models import ChatRequest, ChatResponse, ChatMessage, ChatTraceStep
 from app.services.agent_service import AgentService
 from app.services.langgraph_executor import LangGraphExecutor
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
@@ -44,12 +44,15 @@ async def chat(chat_request: ChatRequest, db: Session = Depends(get_db)):
     
     # Convert messages
     messages = _convert_messages(chat_request.messages)
-    
+
     # Execute agent
     executor = LangGraphExecutor(db)
-    response_text = await executor.execute_async(agent, messages)
-    
-    return ChatResponse(response=response_text, agent_id=agent.id)
+    response_text, trace = await executor.execute_async(
+        agent, messages, include_trace=chat_request.include_trace
+    )
+
+    trace_steps = [ChatTraceStep(**s) for s in trace] if trace else None
+    return ChatResponse(response=response_text, agent_id=agent.id, trace=trace_steps)
 
 
 @router.post("/stream")

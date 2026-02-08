@@ -44,11 +44,19 @@ export interface ChatRequest {
   agent_id: number;
   messages: ChatMessage[];
   stream?: boolean;
+  include_trace?: boolean;
+}
+
+export interface ChatTraceStep {
+  type: 'user_input' | 'agent_response' | 'tool_call' | 'tool_result' | 'system';
+  content: string;
+  label?: string;
 }
 
 export interface ChatResponse {
   response: string;
   agent_id: number;
+  trace?: ChatTraceStep[];
 }
 
 export type TabId = 'chat' | 'agent' | 'tool';
