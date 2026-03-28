@@ -293,7 +293,10 @@ const RecipeBuilder: React.FC = () => {
   const [runs, setRuns]                 = useState<RecipeRun[]>([]);
   const [msg, setMsg]                   = useState('');
   const [running, setRunning]           = useState(false);
-  const [templatePrompt, setTemplatePrompt] = useState(true);
+  // 'type'     → user picks recipe type
+  // 'template' → user picks template vs empty canvas
+  // null       → canvas active (editing)
+  const [onboardStep, setOnboardStep]   = useState<'type' | 'template' | null>('type');
 
   // ── Canvas state ──────────────────────────────────────────────────────────
   const [zoom, setZoom]               = useState(1);
@@ -351,7 +354,7 @@ const RecipeBuilder: React.FC = () => {
     setRecipeType((r.recipe_type as 'knowledge_base') || 'knowledge_base');
     setNodes(r.nodes || []);
     setEdges(r.edges || []);
-    setTemplatePrompt(false);
+    setOnboardStep(null);
     void loadRuns(r.id);
   };
 
@@ -359,7 +362,7 @@ const RecipeBuilder: React.FC = () => {
     setSelectedId(null); setName(''); setDescription('');
     setRecipeType('knowledge_base');
     setNodes([]); setEdges([]); setRuns([]); setMsg('');
-    setTemplatePrompt(true);
+    setOnboardStep('type');
     setPan({ x: 0, y: 0 }); setZoom(1);
     setConnectFrom(null);
   };
@@ -368,7 +371,7 @@ const RecipeBuilder: React.FC = () => {
     if (use && recipeType === 'knowledge_base') {
       const t = mkTemplate(); setNodes(t.nodes); setEdges(t.edges);
     } else { setNodes([]); setEdges([]); }
-    setTemplatePrompt(false);
+    setOnboardStep(null);
   };
 
   // ── Save / Run ────────────────────────────────────────────────────────────
@@ -683,25 +686,88 @@ const RecipeBuilder: React.FC = () => {
             outline: 'none',
           }}
         >
-          {/* Template prompt overlay */}
-          {templatePrompt && (
+          {/* Step 1 — Recipe type selection */}
+          {onboardStep === 'type' && (
             <div className="absolute inset-0 z-20 bg-black/75 backdrop-blur-sm flex items-center justify-center">
-              <div className="bg-gray-900 border border-gray-700/80 rounded-2xl p-6 w-[400px] shadow-2xl">
-                <div className="w-11 h-11 rounded-xl bg-indigo-900/50 border border-indigo-700/60 flex items-center justify-center mb-4">
-                  <BookOpen size={20} className="text-indigo-400" />
+              <div className="bg-gray-900 border border-gray-700/80 rounded-2xl p-6 w-[480px] shadow-2xl">
+                <h3 className="font-semibold text-gray-100 mb-1 text-base">Choose a recipe type</h3>
+                <p className="text-sm text-gray-500 mb-5">Each recipe type has a different pipeline structure and available tiles.</p>
+
+                {/* Available types */}
+                <div className="space-y-2 mb-4">
+                  <button
+                    onClick={() => { setRecipeType('knowledge_base'); setOnboardStep('template'); }}
+                    className="w-full flex items-start gap-3.5 px-4 py-3.5 rounded-xl border border-indigo-700/60 bg-indigo-900/25 hover:bg-indigo-900/40 text-left transition group"
+                  >
+                    <div className="w-9 h-9 rounded-lg bg-indigo-900/60 border border-indigo-700/60 flex items-center justify-center flex-shrink-0 mt-0.5">
+                      <BookOpen size={17} className="text-indigo-400" />
+                    </div>
+                    <div>
+                      <div className="text-sm font-semibold text-gray-100 group-hover:text-white">Knowledge Base Recipe</div>
+                      <div className="text-xs text-gray-500 mt-0.5 leading-relaxed">
+                        Ingest documents from Google Drive, run OCR & metadata extraction, generate embeddings, and push to a vector database (Qdrant).
+                      </div>
+                    </div>
+                  </button>
+
+                  {/* Placeholder for future types — greyed out */}
+                  {[
+                    { label: 'Web Scraper Recipe',     desc: 'Crawl websites, chunk content and index into a vector store.' },
+                    { label: 'API Connector Recipe',   desc: 'Pull data from REST/GraphQL APIs and transform into embeddings.' },
+                    { label: 'Database Sync Recipe',   desc: 'Mirror rows from SQL/NoSQL databases into a searchable knowledge base.' },
+                  ].map((t) => (
+                    <div
+                      key={t.label}
+                      className="w-full flex items-start gap-3.5 px-4 py-3.5 rounded-xl border border-gray-800 bg-gray-800/20 opacity-45 cursor-not-allowed"
+                    >
+                      <div className="w-9 h-9 rounded-lg bg-gray-800 border border-gray-700 flex items-center justify-center flex-shrink-0 mt-0.5">
+                        <Plus size={14} className="text-gray-600" />
+                      </div>
+                      <div>
+                        <div className="text-sm font-semibold text-gray-400">{t.label} <span className="text-[10px] font-normal text-gray-600 ml-1">Coming soon</span></div>
+                        <div className="text-xs text-gray-600 mt-0.5 leading-relaxed">{t.desc}</div>
+                      </div>
+                    </div>
+                  ))}
                 </div>
+
+                <div className="flex justify-end">
+                  <button onClick={() => setOnboardStep(null)} className="px-3 py-1.5 rounded-lg text-xs text-gray-500 hover:text-gray-300 transition">
+                    Skip → open empty canvas
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Step 2 — Template choice (shown after type is picked) */}
+          {onboardStep === 'template' && (
+            <div className="absolute inset-0 z-20 bg-black/75 backdrop-blur-sm flex items-center justify-center">
+              <div className="bg-gray-900 border border-gray-700/80 rounded-2xl p-6 w-[420px] shadow-2xl">
+                <div className="w-10 h-10 rounded-xl bg-indigo-900/50 border border-indigo-700/60 flex items-center justify-center mb-4">
+                  <BookOpen size={18} className="text-indigo-400" />
+                </div>
+                <div className="text-[10px] font-bold text-indigo-500 uppercase tracking-widest mb-1">Knowledge Base Recipe</div>
                 <h3 className="font-semibold text-gray-100 mb-1">Start with a template?</h3>
                 <p className="text-sm text-gray-400 mb-5 leading-relaxed">
-                  Load the Knowledge Base pipeline:<br />
-                  <span className="text-gray-300 font-medium">Data Source → Dataset → Data Processing → Knowledge Base</span>
+                  Load the pre-built pipeline:<br />
+                  <span className="text-gray-300 font-medium text-xs">Data Source → Dataset → Data Processing → Knowledge Base</span>
                 </p>
-                <div className="flex gap-2 justify-end">
-                  <button onClick={() => applyTemplate(false)} className="px-4 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 text-sm transition">
-                    Start empty
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => setOnboardStep('type')}
+                    className="px-3 py-2 rounded-lg text-xs text-gray-500 hover:text-gray-300 transition"
+                  >
+                    ← Back
                   </button>
-                  <button onClick={() => applyTemplate(true)} className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium transition">
-                    Use template
-                  </button>
+                  <div className="flex gap-2 ml-auto">
+                    <button onClick={() => applyTemplate(false)} className="px-4 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 text-sm transition">
+                      Start empty
+                    </button>
+                    <button onClick={() => applyTemplate(true)} className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium transition">
+                      Use template
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -715,7 +781,7 @@ const RecipeBuilder: React.FC = () => {
           )}
 
           {/* Empty-state hint */}
-          {!templatePrompt && nodes.length === 0 && (
+          {!onboardStep && nodes.length === 0 && (
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
               <div className="text-center opacity-20">
                 <BookOpen size={44} className="mx-auto mb-3 text-gray-500" />

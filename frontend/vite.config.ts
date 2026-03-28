@@ -6,6 +6,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
+    strictPort: true,   // fail fast instead of drifting to 5174, 5175…
     proxy: {
       '/api': {
         target: 'http://localhost:8000',

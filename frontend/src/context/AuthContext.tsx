@@ -3,6 +3,9 @@ import type { ReactNode } from 'react';
 import type { User, Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 
+// Hard upper bound so the spinner never shows more than this many ms
+const MAX_LOAD_MS = 8000;
+
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export interface UserProfile {
@@ -58,39 +61,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     loading: true,
   });
 
-  // Prevent concurrent fetchProfile calls (e.g. onAuthStateChange + getSession race)
-  const fetchingRef = useRef(false);
+  // Track the latest user ID we started a fetch for — discard stale results
+  const fetchForRef = useRef<string | null>(null);
 
   const fetchProfile = useCallback(async (user: User): Promise<void> => {
-    if (fetchingRef.current) return;
-    fetchingRef.current = true;
+    const thisUserId = user.id;
+    fetchForRef.current = thisUserId;
+
+    // Safety net: always unblock loading after MAX_LOAD_MS even if queries hang
+    const safetyTimer = setTimeout(() => {
+      setState((prev) => prev.loading ? { ...prev, loading: false } : prev);
+    }, MAX_LOAD_MS);
 
     try {
-      // 1. Get public.users profile row
-      const { data: profileData, error: profileErr } = await supabase
+      // ── Step 1: resolve or create public.users row ──────────────────────────
+      let { data: profileData } = await supabase
         .from('users')
         .select('id, auth_user_id, email, display_name, avatar_url')
         .eq('auth_user_id', user.id)
-        .maybeSingle();             // maybeSingle() returns null instead of throwing when no row
+        .maybeSingle();
 
-      if (profileErr) {
-        console.error('fetchProfile: users query error', profileErr.message);
-      }
-
-      // Profile row might not exist yet if the trigger ran before the SQL schema was set up.
-      // Gracefully degrade — the user is still authenticated.
-      const profile: UserProfile | null = profileData
-        ? {
-            id: profileData.id,
-            authUserId: profileData.auth_user_id,
-            email: profileData.email,
-            displayName: profileData.display_name,
-            avatarUrl: profileData.avatar_url,
-          }
-        : null;
-
-      // If profile row is missing, create it now (trigger may have failed on sign-up)
-      if (!profileData && !profileErr) {
+      // Self-heal: create the row if the DB trigger missed it on sign-up
+      if (!profileData) {
         const { data: inserted } = await supabase
           .from('users')
           .upsert({
@@ -98,110 +90,91 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             email: user.email ?? '',
             display_name:
               (user.user_metadata?.display_name as string | undefined) ??
-              (user.user_metadata?.full_name as string | undefined) ??
-              user.email?.split('@')[0] ??
-              'User',
+              (user.user_metadata?.full_name  as string | undefined) ??
+              user.email?.split('@')[0] ?? 'User',
             avatar_url: (user.user_metadata?.avatar_url as string | undefined) ?? null,
           }, { onConflict: 'auth_user_id' })
           .select('id, auth_user_id, email, display_name, avatar_url')
           .maybeSingle();
-
-        if (inserted) {
-          setState((prev) => ({
-            ...prev,
-            user,
-            profile: {
-              id: inserted.id,
-              authUserId: inserted.auth_user_id,
-              email: inserted.email,
-              displayName: inserted.display_name,
-              avatarUrl: inserted.avatar_url,
-            },
-            memberships: [],
-            isPlatformAdmin: false,
-            loading: false,
-          }));
-          return;
-        }
+        profileData = inserted;
       }
 
-      // 2. Get org memberships (only if we have a profile id)
-      let memberships: OrgMembership[] = [];
-      if (profileData?.id) {
-        const { data: memberData } = await supabase
-          .from('organization_members')
-          .select('org_id, role, organizations(name)')
-          .eq('user_id', profileData.id)
-          .eq('status', 'active');
+      // If still null (RLS blocking everything), degrade gracefully — user is still authenticated
+      if (fetchForRef.current !== thisUserId) return; // stale, a newer call is in flight
 
-        memberships = (memberData ?? []).map((m: {
-          org_id: string;
-          role: string;
-          organizations: { name: string } | { name: string }[] | null;
-        }) => {
-          const orgEntry = Array.isArray(m.organizations) ? m.organizations[0] : m.organizations;
-          return {
-            orgId: m.org_id,
-            orgName: orgEntry?.name ?? '',
-            role: m.role as 'admin' | 'member',
-          };
-        });
-      }
+      const profile: UserProfile | null = profileData
+        ? {
+            id:          profileData.id,
+            authUserId:  profileData.auth_user_id,
+            email:       profileData.email,
+            displayName: profileData.display_name,
+            avatarUrl:   profileData.avatar_url,
+          }
+        : null;
 
-      // 3. Check platform admin status
-      let isPlatformAdmin = false;
-      if (profileData?.id) {
-        const { data: adminData } = await supabase
-          .from('platform_admins')
-          .select('id')
-          .eq('user_id', profileData.id)
-          .maybeSingle();
-        isPlatformAdmin = !!adminData;
-      }
+      // ── Steps 2 & 3: memberships + platform-admin check (parallel) ──────────
+      const userId = profileData?.id ?? null;
+      const [memberResult, adminResult] = await Promise.all([
+        userId
+          ? supabase
+              .from('organization_members')
+              .select('org_id, role, organizations(name)')
+              .eq('user_id', userId)
+              .eq('status', 'active')
+          : Promise.resolve({ data: [] }),
+        userId
+          ? supabase
+              .from('platform_admins')
+              .select('id')
+              .eq('user_id', userId)
+              .maybeSingle()
+          : Promise.resolve({ data: null }),
+      ]);
+
+      if (fetchForRef.current !== thisUserId) return; // stale
+
+      const memberships: OrgMembership[] = ((memberResult.data ?? []) as {
+        org_id: string;
+        role: string;
+        organizations: { name: string } | { name: string }[] | null;
+      }[]).map((m) => {
+        const org = Array.isArray(m.organizations) ? m.organizations[0] : m.organizations;
+        return { orgId: m.org_id, orgName: org?.name ?? '', role: m.role as 'admin' | 'member' };
+      });
 
       setState((prev) => ({
         ...prev,
         user,
         profile,
         memberships,
-        isPlatformAdmin,
-        loading: false,   // ← Always reached, no more infinite spinner
+        isPlatformAdmin: !!adminResult.data,
+        loading: false,
       }));
     } catch (err) {
-      console.error('fetchProfile: unexpected error', err);
-      // Always unblock loading even on unexpected errors
-      setState((prev) => ({ ...prev, loading: false }));
+      console.error('fetchProfile error:', err);
+      if (fetchForRef.current === thisUserId) {
+        setState((prev) => ({ ...prev, loading: false }));
+      }
     } finally {
-      fetchingRef.current = false;
+      clearTimeout(safetyTimer);
     }
   }, []);
 
   useEffect(() => {
-    let initialized = false;
-
-    // Supabase fires onAuthStateChange immediately with the current session,
-    // so we use it as the single source of truth and skip a separate getSession call.
+    // onAuthStateChange fires immediately with the stored session (INITIAL_SESSION event),
+    // so this is the single source of truth — no separate getSession() needed.
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      async (_event, session) => {
+      (_event, session) => {
         if (session?.user) {
-          // Only update user/session here; let fetchProfile set loading: false
-          if (!initialized) {
-            initialized = true;
-            setState((prev) => ({ ...prev, user: session.user, session, loading: true }));
-          } else {
-            setState((prev) => ({ ...prev, user: session.user, session }));
-          }
-          await fetchProfile(session.user);
+          // Keep user/session in sync; fetchProfile will set loading: false when done
+          setState((prev) => ({ ...prev, user: session.user, session, loading: true }));
+          void fetchProfile(session.user);
         } else {
-          // Signed out
-          initialized = true;
+          // Signed out or no session found — immediately unblock
+          fetchForRef.current = null;
           setState({
-            user: null,
-            session: null,
-            profile: null,
-            memberships: [],
-            isPlatformAdmin: false,
-            loading: false,
+            user: null, session: null, profile: null,
+            memberships: [], isPlatformAdmin: false, loading: false,
           });
         }
       }

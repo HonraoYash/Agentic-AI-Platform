@@ -13,6 +13,9 @@ Supabase SQL Editor, in the order shown below.
 | 4 | `04_storage_and_rls.sql` | Supabase Storage buckets (chat-attachments, recipe-documents, avatars) + storage_files tracking table + Row Level Security on every table. |
 | 5 | `05_storage_dashboard_setup.md` | Manual steps in Supabase Storage UI (not SQL) |
 | 6 | `06_bootstrap_platform_owner.sql` | **Run after your first sign-up** — makes yashhonrao2024@gmail.com the platform owner |
+| 7 | `07_fix_auth_trigger.sql` | Fixes the handle_new_auth_user trigger to gracefully handle errors |
+| 8 | `08_sync_auth_to_public_users.sql` | Syncs existing auth.users to public.users |
+| **PRE-PROD** | `99_production_reset.sql` | **Run once before launch** — wipes all dev data, keeps platform owner only |
 
 > Each file has a **pre-flight guard** at the top. If you run it out of order,
 > it raises a clear error telling you which file to run first.
@@ -81,3 +84,58 @@ per-org RLS policy on `storage.objects` work automatically.
 | `org admin` (authenticated) | Full access within their org(s) |
 | `org member` (authenticated) | Full access within their org(s) |
 | `anon` | Denied on all business tables |
+
+---
+
+## Dev vs Production Database Strategy
+
+### Recommended approach: Two separate Supabase projects
+
+| Environment | Supabase project | `.env` file | Purpose |
+|-------------|-----------------|-------------|---------|
+| **Development** | `kqnckakldilgjhldzxio` (current) | `backend/.env` | All dev/testing — freely create, break, reset |
+| **Production** | Create a new project on launch | `backend/.env.production` | Real customers, real data, never touched during dev |
+
+This is the **industry-standard approach**. Major SaaS platforms (Linear, Notion, Vercel) use this pattern.
+
+### How to switch to production
+
+1. **Create a new Supabase project** at [supabase.com/dashboard](https://supabase.com/dashboard) — name it `agentic-ai-prod` or similar.
+2. **Run all SQL files 1–8** in the new project's SQL Editor.
+3. **Create a `backend/.env.production`** file:
+   ```ini
+   SUPABASE_URL=https://your-new-project.supabase.co
+   SUPABASE_ANON_KEY=eyJ...
+   SUPABASE_SERVICE_ROLE_KEY=eyJ...
+   SUPABASE_DB_URL=postgresql://postgres.your-new-project:PASSWORD@...
+   ```
+4. Point your GCP deployment to `.env.production`.
+5. The dev project stays untouched — keep using it for development.
+
+### Alternative: Single project, run 99_production_reset.sql
+
+If you only have one Supabase project, run `99_production_reset.sql` in the SQL Editor
+**immediately before** pointing your production domain at the backend. It:
+
+- Deletes all test organizations, users, agents, recipes, conversations, messages
+- Deletes all auth.users except `yashhonrao2024@gmail.com`
+- Resets integer sequences (agent IDs start at 1 again)
+- Keeps you as the sole platform owner with your `platform_admins` row intact
+
+> **Take a Supabase backup first**: Dashboard → Settings → Database → Backups → Download.
+
+### What counts as "dev data" that needs cleanup
+
+| Table | Dev pollution | Cleaned by 99_production_reset |
+|-------|--------------|-------------------------------|
+| `auth.users` | Test sign-ups | ✓ |
+| `public.users` | Test profiles | ✓ |
+| `organizations` | Test orgs | ✓ |
+| `organization_members` | Test memberships | ✓ |
+| `invitations` | Test invites | ✓ |
+| `agents` | Test agents | ✓ |
+| `tools` | Test tools | ✓ |
+| `conversations` + `messages` | Test chats | ✓ |
+| `recipe_configs` + `recipe_run_jobs` | Test recipes | ✓ |
+| `datasets` + `dataset_items` | Test ingestion runs | ✓ |
+| `platform_admins` | Kept for owner | ✗ (preserved) |
