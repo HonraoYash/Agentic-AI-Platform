@@ -59,7 +59,48 @@ export interface ChatResponse {
   trace?: ChatTraceStep[];
 }
 
-export type TabId = 'chat' | 'agent' | 'tool';
+export type TabId = 'chat' | 'agent' | 'tool' | 'recipe';
+
+export type RecipeType = 'knowledge_base';
+
+export interface RecipeNode {
+  id: string;
+  tile_type: string;
+  label: string;
+  x: number;
+  y: number;
+  config: Record<string, unknown>;
+}
+
+export interface RecipeEdge {
+  id: string;
+  source: string;
+  target: string;
+}
+
+export interface Recipe {
+  id: number;
+  name: string;
+  description: string | null;
+  recipe_type: string;
+  use_default_template: boolean;
+  nodes: RecipeNode[];
+  edges: RecipeEdge[];
+  settings: Record<string, unknown>;
+  created_at: string;
+  updated_at: string | null;
+}
+
+export interface RecipeRun {
+  id: number;
+  recipe_id: number;
+  run_id: string;
+  status: string;
+  stage_logs: Array<Record<string, unknown>>;
+  run_metadata: Record<string, unknown>;
+  created_at: string;
+  updated_at: string | null;
+}
 
 
 

@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import Sidebar from './components/Sidebar';
 import ConversationsPanel from './components/ConversationsPanel';
 import ChatInterface from './components/ChatInterface';
 import CreateAgent from './components/CreateAgent';
 import CreateTool from './components/CreateTool';
+import RecipeBuilder from './components/RecipeBuilder';
 import { agentsAPI } from './services/api';
 import { conversationStorage } from './services/conversationStorage';
 import type { TabId, Agent, Conversation } from './types';
@@ -16,11 +17,9 @@ function App() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    loadAgents();
-    loadConversations();
-    
-    // Refresh agents every 30 seconds
-    const interval = setInterval(loadAgents, 30000);
+    void loadAgents();
+    void loadConversations();
+    const interval = setInterval(() => { void loadAgents(); }, 30000);
     return () => clearInterval(interval);
   }, []);
 
@@ -35,25 +34,30 @@ function App() {
     }
   };
 
-  const loadConversations = () => {
-    const allConversations = conversationStorage.getAll();
-    setConversations(allConversations);
-    
-    // Try to restore current conversation
-    const savedCurrentId = conversationStorage.getCurrent();
-    if (savedCurrentId && allConversations.find(c => c.id === savedCurrentId)) {
-      setCurrentConversationId(savedCurrentId);
+  const loadConversations = async () => {
+    try {
+      const all = await conversationStorage.loadAll();
+      setConversations(all);
+      const savedCurrentId = conversationStorage.getCurrent();
+      if (savedCurrentId && all.find((c) => c.id === savedCurrentId)) {
+        setCurrentConversationId(savedCurrentId);
+      }
+    } catch (error) {
+      console.error('Error loading conversations:', error);
     }
   };
 
-  const handleNewConversation = (agentId: number) => {
-    const agent = agents.find(a => a.id === agentId);
+  const handleNewConversation = async (agentId: number) => {
+    const agent = agents.find((a) => a.id === agentId);
     if (!agent) return;
-
-    const newConversation = conversationStorage.create(agentId, agent.name);
-    setConversations([newConversation, ...conversations]);
-    setCurrentConversationId(newConversation.id);
-    conversationStorage.setCurrent(newConversation.id);
+    try {
+      const newConversation = await conversationStorage.create(agentId, agent.name);
+      setConversations((prev) => [newConversation, ...prev]);
+      setCurrentConversationId(newConversation.id);
+      conversationStorage.setCurrent(newConversation.id);
+    } catch (error) {
+      console.error('Error creating conversation:', error);
+    }
   };
 
   const handleConversationSelect = (conversationId: string) => {
@@ -61,8 +65,8 @@ function App() {
     conversationStorage.setCurrent(conversationId);
   };
 
-  const handleDeleteConversation = (conversationId: string) => {
-    conversationStorage.delete(conversationId);
+  const handleDeleteConversation = async (conversationId: string) => {
+    await conversationStorage.delete(conversationId);
     setConversations((prev) => {
       const remaining = prev.filter((conv) => conv.id !== conversationId);
       if (currentConversationId === conversationId) {
@@ -79,20 +83,19 @@ function App() {
   };
 
   const handleMessageUpdate = (updatedConversation: Conversation) => {
-    setConversations(prev => {
-      const updated = prev.map(conv =>
-        conv.id === updatedConversation.id ? updatedConversation : conv
+    setConversations((prev) => {
+      const updated = prev.map((conv) =>
+        conv.id === updatedConversation.id ? updatedConversation : conv,
       );
-      // Sort by updatedAt (most recent first)
-      return updated.sort((a, b) => 
-        new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+      return updated.sort(
+        (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
       );
     });
   };
 
-  const currentConversation = conversations.find(c => c.id === currentConversationId);
-  const currentAgent = currentConversation 
-    ? agents.find(a => a.id === currentConversation.agentId)
+  const currentConversation = conversations.find((c) => c.id === currentConversationId);
+  const currentAgent = currentConversation
+    ? agents.find((a) => a.id === currentConversation.agentId) ?? null
     : null;
 
   const renderContent = () => {
@@ -104,8 +107,8 @@ function App() {
               conversations={conversations}
               currentConversationId={currentConversationId}
               onConversationSelect={handleConversationSelect}
-              onNewConversation={handleNewConversation}
-              onDeleteConversation={handleDeleteConversation}
+              onNewConversation={(id) => { void handleNewConversation(id); }}
+              onDeleteConversation={(id) => { void handleDeleteConversation(id); }}
               agents={agents}
               loading={loading}
             />
@@ -119,14 +122,15 @@ function App() {
       case 'agent':
         return (
           <CreateAgent
-            onAgentCreated={(agent) => {
-              // Reload agents after creation
-              loadAgents();
+            onAgentCreated={() => {
+              void loadAgents();
             }}
           />
         );
       case 'tool':
         return <CreateTool />;
+      case 'recipe':
+        return <RecipeBuilder />;
       default:
         return null;
     }
@@ -134,10 +138,7 @@ function App() {
 
   return (
     <div className="flex h-screen bg-gray-900 text-white">
-      <Sidebar
-        activeTab={activeTab}
-        onTabChange={setActiveTab}
-      />
+      <Sidebar activeTab={activeTab} onTabChange={setActiveTab} />
       {renderContent()}
     </div>
   );

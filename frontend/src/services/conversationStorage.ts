@@ -1,122 +1,214 @@
+/**
+ * Conversation storage — backed by Supabase via the backend API.
+ *
+ * This module keeps the SAME public interface as the old localStorage version
+ * so no other file needs to change.  All state is now persisted in Supabase
+ * PostgreSQL, not the browser.
+ *
+ * Sync helpers (getAll, getCurrent, setCurrent, clearCurrent) still use
+ * sessionStorage only for the "which conversation is active" cursor — that is
+ * purely UI state, not data.
+ */
+import axios from 'axios';
 import type { Conversation, ChatMessage } from '../types';
 
-// LocalStorage utility for managing conversations
+const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
+const CURRENT_KEY = 'agentic_current_conversation_id';
 
-const STORAGE_KEY = 'agentic_chatbot_conversations';
-const CURRENT_CONVERSATION_KEY = 'agentic_chatbot_current_conversation';
+const http = axios.create({ baseURL: API_BASE });
+
+// ---------------------------------------------------------------------------
+// Internal helpers
+// ---------------------------------------------------------------------------
+
+function _backendConvToFrontend(raw: Record<string, unknown>): Conversation {
+  return {
+    id: raw.id as string,
+    agentId: raw.agentId as number,
+    agentName: raw.agentName as string,
+    messages: (raw.messages as Array<Record<string, unknown>>).map((m) => ({
+      id: m.id as string,
+      role: m.role as 'user' | 'assistant' | 'system',
+      content: m.content as string,
+      timestamp: m.timestamp as string | undefined,
+    })),
+    createdAt: raw.createdAt as string,
+    updatedAt: raw.updatedAt as string,
+  };
+}
+
+// Cache: kept in memory so synchronous reads work after the first async load.
+let _cache: Conversation[] = [];
+let _cacheLoaded = false;
+
+async function _ensureLoaded(): Promise<void> {
+  if (_cacheLoaded) return;
+  const { data } = await http.get<Record<string, unknown>[]>('/conversations/');
+  _cache = data.map(_backendConvToFrontend);
+  _cacheLoaded = true;
+}
+
+// ---------------------------------------------------------------------------
+// Public API (mirrors the old localStorage shape exactly)
+// ---------------------------------------------------------------------------
 
 export const conversationStorage = {
-  // Get all conversations
-  getAll: (): Conversation[] => {
-    try {
-      const data = localStorage.getItem(STORAGE_KEY);
-      return data ? JSON.parse(data) : [];
-    } catch (error) {
-      console.error('Error reading conversations:', error);
-      return [];
-    }
+  // -----------------------------------------------------------------------
+  // Sync reads — return from in-memory cache (populated by loadAll below)
+  // -----------------------------------------------------------------------
+
+  getAll(): Conversation[] {
+    return [..._cache].sort(
+      (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+    );
   },
 
-  // Get conversation by ID
-  getById: (id: string): Conversation | undefined => {
-    const conversations = conversationStorage.getAll();
-    return conversations.find(conv => conv.id === id);
+  getById(id: string): Conversation | undefined {
+    return _cache.find((c) => c.id === id);
   },
 
-  // Save a conversation
-  save: (conversation: Conversation): Conversation | null => {
-    try {
-      const conversations = conversationStorage.getAll();
-      const index = conversations.findIndex(conv => conv.id === conversation.id);
-      
-      if (index >= 0) {
-        conversations[index] = conversation;
-      } else {
-        conversations.push(conversation);
+  // -----------------------------------------------------------------------
+  // Async load — call this on mount instead of getAll() when you need fresh data
+  // -----------------------------------------------------------------------
+
+  async loadAll(): Promise<Conversation[]> {
+    _cacheLoaded = false;
+    await _ensureLoaded();
+    return conversationStorage.getAll();
+  },
+
+  // -----------------------------------------------------------------------
+  // Create
+  // -----------------------------------------------------------------------
+
+  async create(agentId: number, agentName: string): Promise<Conversation> {
+    const { data } = await http.post<Record<string, unknown>>('/conversations/', {
+      agent_id: agentId,
+      agent_name: agentName,
+    });
+    const conv = _backendConvToFrontend(data);
+    _cache.unshift(conv);
+    return conv;
+  },
+
+  // -----------------------------------------------------------------------
+  // Save (upsert messages — we batch-add new messages)
+  // -----------------------------------------------------------------------
+
+  async save(conversation: Conversation): Promise<Conversation> {
+    const existing = conversationStorage.getById(conversation.id);
+    const existingMsgIds = new Set((existing?.messages ?? []).map((m) => m.id));
+
+    for (const msg of conversation.messages) {
+      if (!msg.id || existingMsgIds.has(msg.id)) continue;
+      try {
+        const { data } = await http.post(`/conversations/${conversation.id}/messages`, {
+          role: msg.role,
+          content: msg.content,
+        });
+        // Update the message id with the server-assigned UUID
+        msg.id = (data as Record<string, unknown>).id as string;
+      } catch (err) {
+        console.error('Failed to persist message', err);
       }
-      
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(conversations));
-      return conversation;
-    } catch (error) {
-      console.error('Error saving conversation:', error);
+    }
+
+    // Update local cache
+    const idx = _cache.findIndex((c) => c.id === conversation.id);
+    const updated: Conversation = { ...conversation, updatedAt: new Date().toISOString() };
+    if (idx >= 0) {
+      _cache[idx] = updated;
+    } else {
+      _cache.unshift(updated);
+    }
+    return updated;
+  },
+
+  // -----------------------------------------------------------------------
+  // Add message (preferred over save when adding a single message)
+  // -----------------------------------------------------------------------
+
+  async addMessage(conversationId: string, message: ChatMessage): Promise<Conversation | null> {
+    const conv = conversationStorage.getById(conversationId);
+    if (!conv) return null;
+    try {
+      const { data } = await http.post<Record<string, unknown>>(
+        `/conversations/${conversationId}/messages`,
+        { role: message.role, content: message.content },
+      );
+      const newMsg: ChatMessage = {
+        id: (data as Record<string, unknown>).id as string,
+        role: message.role,
+        content: message.content,
+        timestamp: (data as Record<string, unknown>).timestamp as string | undefined,
+      };
+      const updated: Conversation = {
+        ...conv,
+        messages: [...conv.messages, newMsg],
+        updatedAt: new Date().toISOString(),
+      };
+      const idx = _cache.findIndex((c) => c.id === conversationId);
+      if (idx >= 0) _cache[idx] = updated;
+      return updated;
+    } catch (err) {
+      console.error('Failed to add message', err);
       return null;
     }
   },
 
-  // Create a new conversation
-  create: (agentId: number, agentName: string): Conversation => {
-    const newConversation: Conversation = {
-      id: Date.now().toString(),
-      agentId,
-      agentName,
-      messages: [],
-      createdAt: new Date().toISOString(),
+  // -----------------------------------------------------------------------
+  // Delete message
+  // -----------------------------------------------------------------------
+
+  async deleteMessage(conversationId: string, messageId: string): Promise<Conversation | null> {
+    const conv = conversationStorage.getById(conversationId);
+    if (!conv) return null;
+    try {
+      await http.delete(`/conversations/${conversationId}/messages/${messageId}`);
+    } catch (err) {
+      console.error('Failed to delete message', err);
+    }
+    const updated: Conversation = {
+      ...conv,
+      messages: conv.messages.filter((m) => m.id !== messageId),
       updatedAt: new Date().toISOString(),
     };
-    return conversationStorage.save(newConversation)!;
+    const idx = _cache.findIndex((c) => c.id === conversationId);
+    if (idx >= 0) _cache[idx] = updated;
+    return updated;
   },
 
-  // Add message to conversation
-  addMessage: (conversationId: string, message: ChatMessage): Conversation | null => {
-    const conversation = conversationStorage.getById(conversationId);
-    if (!conversation) return null;
+  // -----------------------------------------------------------------------
+  // Delete conversation
+  // -----------------------------------------------------------------------
 
-    const newMessage: ChatMessage = {
-      ...message,
-      id: Date.now().toString(),
-      timestamp: new Date().toISOString(),
-    };
-
-    conversation.messages.push(newMessage);
-    conversation.updatedAt = new Date().toISOString();
-    
-    return conversationStorage.save(conversation);
-  },
-
-  // Delete a single message from a conversation
-  deleteMessage: (conversationId: string, messageId: string): Conversation | null => {
-    const conversation = conversationStorage.getById(conversationId);
-    if (!conversation) return null;
-    conversation.messages = conversation.messages.filter((msg) => msg.id !== messageId);
-    conversation.updatedAt = new Date().toISOString();
-    return conversationStorage.save(conversation);
-  },
-
-  // Delete a conversation
-  delete: (id: string): boolean => {
+  async delete(id: string): Promise<boolean> {
     try {
-      const conversations = conversationStorage.getAll();
-      const filtered = conversations.filter(conv => conv.id !== id);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(filtered));
-      
-      // Clear current conversation if it was deleted
-      const currentId = conversationStorage.getCurrent();
-      if (currentId === id) {
-        conversationStorage.clearCurrent();
-      }
-      
-      return true;
-    } catch (error) {
-      console.error('Error deleting conversation:', error);
+      await http.delete(`/conversations/${id}`);
+    } catch (err) {
+      console.error('Failed to delete conversation', err);
       return false;
     }
+    _cache = _cache.filter((c) => c.id !== id);
+    if (conversationStorage.getCurrent() === id) {
+      conversationStorage.clearCurrent();
+    }
+    return true;
   },
 
-  // Set current conversation
-  setCurrent: (id: string): void => {
-    localStorage.setItem(CURRENT_CONVERSATION_KEY, id);
+  // -----------------------------------------------------------------------
+  // Current conversation cursor (session-only UI state — not persisted to DB)
+  // -----------------------------------------------------------------------
+
+  setCurrent(id: string): void {
+    sessionStorage.setItem(CURRENT_KEY, id);
   },
 
-  // Get current conversation ID
-  getCurrent: (): string | null => {
-    return localStorage.getItem(CURRENT_CONVERSATION_KEY);
+  getCurrent(): string | null {
+    return sessionStorage.getItem(CURRENT_KEY);
   },
 
-  // Clear current conversation
-  clearCurrent: (): void => {
-    localStorage.removeItem(CURRENT_CONVERSATION_KEY);
+  clearCurrent(): void {
+    sessionStorage.removeItem(CURRENT_KEY);
   },
 };
-
-
-

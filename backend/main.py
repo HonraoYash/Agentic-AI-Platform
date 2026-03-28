@@ -1,22 +1,40 @@
 """FastAPI application entry point."""
+import logging
 from fastapi import FastAPI, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
+
 from app.core.config import settings
 from app.core.database import engine, Base, get_db
-from app.api import agents, tools, chat, models, assets
+from app.core.supabase_db import supabase_engine, SupabaseBase, is_supabase_ready
+from app.api import agents, tools, chat, models, assets, recipes
+from app.api.conversations import router as conversations_router
 from app.api.websocket import websocket_endpoint
 
-# Create database tables
+# Import all models so SQLAlchemy metadata is populated before create_all
+from app.models import database_models  # noqa: F401 — side-effect import
+from app.models import workspace_models  # noqa: F401 — side-effect import
+
+logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# Database table initialisation
+# ---------------------------------------------------------------------------
+# Agents + Tools live in the main engine (DATABASE_URL → Supabase).
+# All workspace-scoped tables (recipes, recipe_runs, datasets, conversations…)
+# were created via sql/supabase_full_schema.sql — we do NOT call create_all
+# for SupabaseBase to avoid conflicting with the carefully designed SQL schema.
 Base.metadata.create_all(bind=engine)
 
-# Create FastAPI app
+# ---------------------------------------------------------------------------
+# FastAPI app
+# ---------------------------------------------------------------------------
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
-    description="Agentic Chatbot with LangGraph and Ollama"
+    description="Agentic AI Platform — No-code agent builder",
 )
 
-# Configure CORS - Allow all localhost ports
+# CORS
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -31,18 +49,24 @@ app.add_middleware(
     expose_headers=["*"],
 )
 
-# Include routers
-app.include_router(agents.router, prefix=settings.API_V1_PREFIX)
-app.include_router(tools.router, prefix=settings.API_V1_PREFIX)
-app.include_router(chat.router, prefix=settings.API_V1_PREFIX)
-app.include_router(models.router, prefix=settings.API_V1_PREFIX)
-app.include_router(assets.router, prefix=settings.API_V1_PREFIX)
+# ---------------------------------------------------------------------------
+# Routers
+# ---------------------------------------------------------------------------
+app.include_router(agents.router,        prefix=settings.API_V1_PREFIX)
+app.include_router(tools.router,         prefix=settings.API_V1_PREFIX)
+app.include_router(chat.router,          prefix=settings.API_V1_PREFIX)
+app.include_router(models.router,        prefix=settings.API_V1_PREFIX)
+app.include_router(assets.router,        prefix=settings.API_V1_PREFIX)
+app.include_router(recipes.router,       prefix=settings.API_V1_PREFIX)
+app.include_router(conversations_router, prefix=settings.API_V1_PREFIX)
 
-# WebSocket endpoint
+
+# ---------------------------------------------------------------------------
+# WebSocket chat endpoint
+# ---------------------------------------------------------------------------
 @app.websocket("/ws/chat")
 async def websocket_chat(websocket: WebSocket):
-    """WebSocket endpoint for chat."""
-    # Get database session
+    """WebSocket endpoint for streaming chat."""
     db = next(get_db())
     try:
         await websocket_endpoint(websocket, db)
@@ -50,17 +74,22 @@ async def websocket_chat(websocket: WebSocket):
         db.close()
 
 
+# ---------------------------------------------------------------------------
+# Health / root
+# ---------------------------------------------------------------------------
 @app.get("/")
 async def root():
-    """Root endpoint."""
     return {
-        "message": "Agentic Chatbot API",
+        "message": "Agentic AI Platform API",
         "version": settings.VERSION,
-        "docs": "/docs"
+        "docs": "/docs",
+        "supabase_connected": is_supabase_ready(),
     }
 
 
 @app.get("/health")
 async def health():
-    """Health check endpoint."""
-    return {"status": "healthy"}
+    return {
+        "status": "healthy",
+        "supabase_connected": is_supabase_ready(),
+    }

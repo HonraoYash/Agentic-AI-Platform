@@ -26,6 +26,7 @@ botocore==1.35.36
 python-multipart==0.0.12
 google-genai==0.7.0
 Pillow==10.4.0
+PyMuPDF==1.24.14
 
 # SerpAPI (for Google Trends built-in tool)
 google-search-results==2.4.2

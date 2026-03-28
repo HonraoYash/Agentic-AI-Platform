@@ -1,5 +1,5 @@
 import axios, { AxiosResponse } from 'axios';
-import type { Agent, Tool, ChatMessage, ChatResponse } from '../types';
+import type { Agent, Tool, ChatMessage, ChatResponse, Recipe, RecipeRun, RecipeNode, RecipeEdge } from '../types';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
 const WS_BASE_URL = import.meta.env.VITE_WS_BASE_URL || 'ws://localhost:8000';
@@ -168,6 +168,36 @@ export const chatAPI = {
       }
     }
   },
+};
+
+// Recipes API
+export const recipesAPI = {
+  getTypes: () => api.get('/recipes/types'),
+  getAll: (): Promise<AxiosResponse<Recipe[]>> => api.get('/recipes/'),
+  getById: (id: number): Promise<AxiosResponse<Recipe>> => api.get(`/recipes/${id}`),
+  create: (data: {
+    name: string;
+    description?: string;
+    recipe_type: string;
+    use_default_template: boolean;
+    nodes: RecipeNode[];
+    edges: RecipeEdge[];
+    settings?: Record<string, unknown>;
+  }): Promise<AxiosResponse<Recipe>> => api.post('/recipes/', data),
+  update: (
+    id: number,
+    data: Partial<{
+      name: string;
+      description: string;
+      recipe_type: string;
+      use_default_template: boolean;
+      nodes: RecipeNode[];
+      edges: RecipeEdge[];
+      settings: Record<string, unknown>;
+    }>
+  ): Promise<AxiosResponse<Recipe>> => api.put(`/recipes/${id}`, data),
+  run: (id: number): Promise<AxiosResponse<RecipeRun>> => api.post(`/recipes/${id}/run`),
+  getRuns: (id: number): Promise<AxiosResponse<RecipeRun[]>> => api.get(`/recipes/${id}/runs`),
 };
 
 export default api;

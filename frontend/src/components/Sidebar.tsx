@@ -1,5 +1,6 @@
 import React from 'react';
-import { MessageSquare, Bot, Wrench } from 'lucide-react';
+import { MessageSquare, Bot, Wrench, Network } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import clsx from 'clsx';
 import type { TabId } from '../types';
 
@@ -12,10 +13,11 @@ const Sidebar: React.FC<SidebarProps> = ({
   activeTab,
   onTabChange,
 }) => {
-  const tabs: { id: TabId; label: string; icon: React.ComponentType<{ size?: number }> }[] = [
+  const tabs: { id: TabId; label: string; icon: LucideIcon }[] = [
     { id: 'chat', label: 'Chat', icon: MessageSquare },
     { id: 'agent', label: 'Create Agent', icon: Bot },
     { id: 'tool', label: 'Create Tool', icon: Wrench },
+    { id: 'recipe', label: 'Recipe', icon: Network },
   ];
 
   return (

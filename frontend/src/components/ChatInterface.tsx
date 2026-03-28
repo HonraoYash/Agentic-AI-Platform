@@ -113,11 +113,10 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
     e.preventDefault();
     if ((!input.trim() && !pendingImage) || isLoading || isUploading || !agent) return;
 
-    // Ensure we have a conversation
+    // Ensure we have a conversation (create one if none exists)
     let currentConv = conversation;
     if (!currentConv) {
-      // Create a new conversation if none exists
-      const newConv = conversationStorage.create(agent.id, agent.name);
+      const newConv = await conversationStorage.create(agent.id, agent.name);
       onMessageUpdate(newConv);
       currentConv = newConv;
     }
@@ -133,10 +132,10 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
         .join('\n'),
     };
 
-    // Add user message to conversation
-    const updatedConversation = conversationStorage.addMessage(currentConv.id, userMessage);
+    // Add user message to Supabase and update local state
+    const updatedConversation = await conversationStorage.addMessage(currentConv.id, userMessage);
     if (!updatedConversation) return;
-    
+
     onMessageUpdate(updatedConversation);
     setInput('');
     setPendingImage(null);
@@ -144,8 +143,8 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
 
     try {
       const apiMessages = updatedConversation.messages
-        .filter(msg => msg.role === 'user' || msg.role === 'assistant')
-        .map(msg => ({
+        .filter((msg) => msg.role === 'user' || msg.role === 'assistant')
+        .map((msg) => ({
           role: msg.role as 'user' | 'assistant',
           content: String(msg.content || ''),
         }));
@@ -157,7 +156,10 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
           role: 'assistant' as const,
           content: sanitizeAssistantContent(result.response),
         };
-        const finalConversation = conversationStorage.addMessage(updatedConversation.id, assistantMessage);
+        const finalConversation = await conversationStorage.addMessage(
+          updatedConversation.id,
+          assistantMessage,
+        );
         if (finalConversation) onMessageUpdate(finalConversation);
       }
       if (result.trace && result.trace.length > 0) {
@@ -169,16 +171,19 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
         role: 'assistant' as const,
         content: `Error: ${error instanceof Error ? error.message : 'Unknown error'}`,
       };
-      const errorConversation = conversationStorage.addMessage(updatedConversation.id, errorMessage);
+      const errorConversation = await conversationStorage.addMessage(
+        updatedConversation.id,
+        errorMessage,
+      );
       if (errorConversation) onMessageUpdate(errorConversation);
     } finally {
       setIsLoading(false);
     }
   };
 
-  const handleDeleteMessage = (messageId?: string) => {
+  const handleDeleteMessage = async (messageId?: string) => {
     if (!conversation || !messageId) return;
-    const updated = conversationStorage.deleteMessage(conversation.id, messageId);
+    const updated = await conversationStorage.deleteMessage(conversation.id, messageId);
     if (updated) onMessageUpdate(updated);
   };
 

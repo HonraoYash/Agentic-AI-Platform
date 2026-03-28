@@ -124,5 +124,75 @@ class ChatResponse(BaseModel):
     trace: Optional[List[ChatTraceStep]] = None  # Full execution trace when include_trace=True
 
 
+# Recipe Schemas
+class RecipeNode(BaseModel):
+    """Schema for a workflow node in recipe canvas."""
+    id: str
+    tile_type: str
+    label: str
+    x: float = 0
+    y: float = 0
+    config: Dict[str, Any] = Field(default_factory=dict)
+
+
+class RecipeEdge(BaseModel):
+    """Schema for a workflow edge in recipe canvas."""
+    id: str
+    source: str
+    target: str
+
+
+class RecipeBase(BaseModel):
+    """Base recipe schema."""
+    name: str = Field(..., min_length=1, max_length=150)
+    description: Optional[str] = None
+    recipe_type: str = Field(..., min_length=1, max_length=100)
+    use_default_template: bool = False
+    nodes: List[RecipeNode] = Field(default_factory=list)
+    edges: List[RecipeEdge] = Field(default_factory=list)
+    settings: Dict[str, Any] = Field(default_factory=dict)
+
+
+class RecipeCreate(RecipeBase):
+    """Schema for creating a recipe."""
+    pass
+
+
+class RecipeUpdate(BaseModel):
+    """Schema for updating a recipe."""
+    name: Optional[str] = Field(None, min_length=1, max_length=150)
+    description: Optional[str] = None
+    recipe_type: Optional[str] = Field(None, min_length=1, max_length=100)
+    use_default_template: Optional[bool] = None
+    nodes: Optional[List[RecipeNode]] = None
+    edges: Optional[List[RecipeEdge]] = None
+    settings: Optional[Dict[str, Any]] = None
+
+
+class RecipeResponse(RecipeBase):
+    """Schema for recipe response."""
+    id: int
+    created_at: datetime
+    updated_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class RecipeRunResponse(BaseModel):
+    """Schema for recipe run response."""
+    id: int
+    recipe_id: int
+    run_id: str
+    status: str
+    stage_logs: List[Dict[str, Any]] = Field(default_factory=list)
+    run_metadata: Dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
 
 
