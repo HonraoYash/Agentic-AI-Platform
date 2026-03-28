@@ -1,520 +1,956 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Plus, Play, Save } from 'lucide-react';
+/**
+ * RecipeBuilder — Production-level no-code pipeline editor.
+ *
+ * Canvas interactions:
+ *   • Drag background     → pan
+ *   • Scroll wheel        → zoom toward cursor
+ *   • Drag tile header    → move tile
+ *   • Click tile body     → open config modal
+ *   • Click output port ● → enter connecting mode, then click input port ● to wire
+ *   • Click an edge       → delete it
+ *   • ✕ on tile           → delete tile + its edges
+ */
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Plus, Play, Save, Database, Cloud, Cpu, BookOpen, X, Hash,
+} from 'lucide-react';
 import type { Recipe, RecipeEdge, RecipeNode, RecipeRun } from '../types';
 import { recipesAPI } from '../services/api';
 
-const TILE_LIBRARY = [
+// ── Tile geometry ─────────────────────────────────────────────────────────────
+const TW = 164;   // tile width  (px, canvas coords)
+const TH = 78;    // tile height
+const PR = 7;     // port radius
+
+type TTile = 'data_source' | 'dataset' | 'data_processing' | 'knowledge_base';
+
+// ── Per-tile visual config ────────────────────────────────────────────────────
+const TILE_META: Record<TTile, {
+  label: string;
+  Icon: React.ElementType;
+  accent: string;
+  bg: string;
+  border: string;
+  sub: (c: Record<string, unknown>) => string;
+}> = {
+  data_source: {
+    label: 'Data Source', Icon: Cloud,
+    accent: '#818cf8', bg: 'rgba(30,27,75,.94)', border: '#4f46e5',
+    sub: (c) => c.drive_folder_link ? '✓ Drive linked' : 'Configure source',
+  },
+  dataset: {
+    label: 'Dataset', Icon: Database,
+    accent: '#34d399', bg: 'rgba(2,44,34,.94)', border: '#059669',
+    sub: (c) => String(c.dataset_name || 'Configure dataset'),
+  },
+  data_processing: {
+    label: 'Data Processing', Icon: Cpu,
+    accent: '#fbbf24', bg: 'rgba(28,25,23,.94)', border: '#d97706',
+    sub: (c) => `Embeddings · ${c.embedding_provider || 'ollama'}`,
+  },
+  knowledge_base: {
+    label: 'Knowledge Base', Icon: BookOpen,
+    accent: '#f472b6', bg: 'rgba(31,10,26,.94)', border: '#be185d',
+    sub: (c) => c.index_name ? `Index: ${c.index_name}` : 'Configure KB',
+  },
+};
+
+const PALETTE: { tile_type: TTile; label: string }[] = [
   { tile_type: 'data_source', label: 'Data Source' },
   { tile_type: 'dataset', label: 'Dataset' },
   { tile_type: 'data_processing', label: 'Data Processing' },
   { tile_type: 'knowledge_base', label: 'Knowledge Base' },
 ];
 
-const defaultKnowledgeBaseTemplate = (): { nodes: RecipeNode[]; edges: RecipeEdge[] } => {
-  const n1 = `node_${crypto.randomUUID()}`;
-  const n2 = `node_${crypto.randomUUID()}`;
-  const n3 = `node_${crypto.randomUUID()}`;
-  const n4 = `node_${crypto.randomUUID()}`;
+// ── Default Knowledge-Base template ──────────────────────────────────────────
+const mkTemplate = (): { nodes: RecipeNode[]; edges: RecipeEdge[] } => {
+  const ids = [0, 1, 2, 3].map(() => `node_${crypto.randomUUID()}`);
+  const gap = TW + 90;
   return {
     nodes: [
-      {
-        id: n1,
-        tile_type: 'data_source',
-        label: 'Data Source',
-        x: 80,
-        y: 120,
-        config: { source_type: 'google_drive', drive_folder_link: '' },
-      },
-      {
-        id: n2,
-        tile_type: 'dataset',
-        label: 'Dataset',
-        x: 340,
-        y: 120,
-        config: {
-          dataset_name: '',
-          dataset_key: '',
-          use_ocr: true,
-          ocr_mode: 'pymupdf',
-          ocr_endpoint: '',
-          metadata_model: 'gemini-2.5-flash',
-          metadata_schema_json: '{\n  "fields": []\n}',
-        },
-      },
-      {
-        id: n3,
-        tile_type: 'data_processing',
-        label: 'Data Processing',
-        x: 600,
-        y: 120,
-        config: {
-          embedding_provider: 'ollama',
-          embedding_model: '',
-          persist_in_supabase: true,
-        },
-      },
-      {
-        id: n4,
-        tile_type: 'knowledge_base',
-        label: 'Knowledge Base',
-        x: 860,
-        y: 120,
-        config: {
-          vector_db_endpoint: '',
-          vector_db_api_key: '',
-          index_name: '',
-        },
-      },
+      { id: ids[0], tile_type: 'data_source',    label: 'Data Source',    x: 60, y: 180, config: { source_type: 'google_drive', drive_folder_link: '' } },
+      { id: ids[1], tile_type: 'dataset',         label: 'Dataset',        x: 60 + gap,     y: 180, config: { dataset_name: '', ocr_mode: 'pymupdf', ocr_endpoint: '', metadata_model: 'gemini-2.5-flash', metadata_schema_json: '{\n  "fields": []\n}' } },
+      { id: ids[2], tile_type: 'data_processing', label: 'Data Processing',x: 60 + gap * 2, y: 180, config: { embedding_provider: 'ollama', embedding_model: '', persist_in_supabase: true } },
+      { id: ids[3], tile_type: 'knowledge_base',  label: 'Knowledge Base', x: 60 + gap * 3, y: 180, config: { vector_db_endpoint: '', vector_db_api_key: '', index_name: '' } },
     ],
     edges: [
-      { id: `edge_${crypto.randomUUID()}`, source: n1, target: n2 },
-      { id: `edge_${crypto.randomUUID()}`, source: n2, target: n3 },
-      { id: `edge_${crypto.randomUUID()}`, source: n3, target: n4 },
+      { id: `edge_${crypto.randomUUID()}`, source: ids[0], target: ids[1] },
+      { id: `edge_${crypto.randomUUID()}`, source: ids[1], target: ids[2] },
+      { id: `edge_${crypto.randomUUID()}`, source: ids[2], target: ids[3] },
     ],
   };
 };
 
-const boxWidth = 220;
-const boxHeight = 120;
+// ═══════════════════════════════════════════════════════════════════════════════
+// Config Modal
+// ═══════════════════════════════════════════════════════════════════════════════
+interface ModalProps {
+  node: RecipeNode;
+  onClose: () => void;
+  onSave: (nodeId: string, cfg: Record<string, unknown>) => void;
+}
 
+const ConfigModal: React.FC<ModalProps> = ({ node, onClose, onSave }) => {
+  const m = TILE_META[node.tile_type as TTile];
+  const [cfg, setCfg] = useState<Record<string, unknown>>({ ...node.config });
+  const set = (k: string, v: unknown) => setCfg((p) => ({ ...p, [k]: v }));
+
+  const Field = ({ label, k, ph, type = 'text', hint }: { label: string; k: string; ph?: string; type?: string; hint?: string }) => (
+    <div>
+      <label className="block text-xs font-medium text-gray-400 mb-1.5">{label}</label>
+      <input
+        type={type}
+        value={String(cfg[k] ?? '')}
+        onChange={(e) => set(k, e.target.value)}
+        placeholder={ph}
+        className="w-full bg-gray-800/80 border border-gray-700 rounded-lg px-3 py-2 text-sm text-gray-100 focus:outline-none focus:ring-1 focus:ring-indigo-500 placeholder-gray-600 transition"
+      />
+      {hint && <p className="text-xs text-gray-500 mt-1">{hint}</p>}
+    </div>
+  );
+
+  const Sel = ({ label, k, opts, hint }: { label: string; k: string; opts: { v: string; l: string }[]; hint?: string }) => (
+    <div>
+      <label className="block text-xs font-medium text-gray-400 mb-1.5">{label}</label>
+      <select
+        value={String(cfg[k] ?? opts[0]?.v ?? '')}
+        onChange={(e) => set(k, e.target.value)}
+        className="w-full bg-gray-800/80 border border-gray-700 rounded-lg px-3 py-2 text-sm text-gray-100 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+      >
+        {opts.map((o) => <option key={o.v} value={o.v}>{o.l}</option>)}
+      </select>
+      {hint && <p className="text-xs text-gray-500 mt-1">{hint}</p>}
+    </div>
+  );
+
+  const Toggle = ({ label, k, hint }: { label: string; k: string; hint?: string }) => (
+    <div className="flex items-center justify-between py-1">
+      <div>
+        <span className="text-sm text-gray-200">{label}</span>
+        {hint && <p className="text-xs text-gray-500">{hint}</p>}
+      </div>
+      <button
+        onClick={() => set(k, !cfg[k])}
+        className={`relative inline-flex w-10 h-5 rounded-full transition-colors ${cfg[k] ? 'bg-indigo-600' : 'bg-gray-700'}`}
+      >
+        <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${cfg[k] ? 'translate-x-5' : 'translate-x-0'}`} />
+      </button>
+    </div>
+  );
+
+  const TA = ({ label, k, ph, hint }: { label: string; k: string; ph?: string; hint?: string }) => (
+    <div>
+      <label className="block text-xs font-medium text-gray-400 mb-1.5">{label}</label>
+      <textarea
+        value={String(cfg[k] ?? '')}
+        onChange={(e) => set(k, e.target.value)}
+        placeholder={ph}
+        rows={4}
+        className="w-full bg-gray-800/80 border border-gray-700 rounded-lg px-3 py-2 text-sm text-gray-100 focus:outline-none focus:ring-1 focus:ring-indigo-500 placeholder-gray-600 font-mono resize-none"
+      />
+      {hint && <p className="text-xs text-gray-500 mt-1">{hint}</p>}
+    </div>
+  );
+
+  const Section = ({ title, children }: { title: string; children: React.ReactNode }) => (
+    <div className="border-t border-gray-800 pt-4 mt-2 space-y-3">
+      <p className="text-[10px] font-bold text-gray-500 uppercase tracking-widest">{title}</p>
+      {children}
+    </div>
+  );
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center">
+      <div className="absolute inset-0 bg-black/65 backdrop-blur-sm" onClick={onClose} />
+      <div className="relative bg-gray-900 border border-gray-700/80 rounded-2xl w-[520px] max-h-[85vh] flex flex-col shadow-2xl shadow-black/70 animate-in fade-in zoom-in-95">
+        {/* Header */}
+        <div
+          className="flex items-center gap-3 px-5 py-4 border-b border-gray-800 rounded-t-2xl"
+          style={{ borderLeftColor: m.accent, borderLeftWidth: 4 }}
+        >
+          <div className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: m.bg, border: `1px solid ${m.border}` }}>
+            <m.Icon size={17} style={{ color: m.accent }} />
+          </div>
+          <div className="flex-1 min-w-0">
+            <h3 className="font-semibold text-gray-100 text-sm">{m.label}</h3>
+            <p className="text-xs text-gray-500">Configure this pipeline stage</p>
+          </div>
+          <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-gray-800 text-gray-500 hover:text-gray-200 transition">
+            <X size={16} />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-3">
+          {node.tile_type === 'data_source' && (
+            <Field
+              label="Google Drive Folder URL"
+              k="drive_folder_link"
+              ph="https://drive.google.com/drive/folders/..."
+              hint='Set the folder to "Anyone with link can view". Supports .pdf, .doc, .docx, .xlsx, .xls, and Google Sheets.'
+            />
+          )}
+
+          {node.tile_type === 'dataset' && (<>
+            <Field label="Dataset Name" k="dataset_name" ph="my-knowledge-base" hint="Displayed on the tile after saving." />
+            <Section title="OCR / Text Extraction">
+              <Sel
+                label="OCR Mode" k="ocr_mode"
+                opts={[{ v: 'pymupdf', l: 'PyMuPDF (fast, open-source)' }, { v: 'endpoint', l: 'Custom OCR Endpoint' }]}
+              />
+              {String(cfg.ocr_mode ?? 'pymupdf') === 'endpoint' && (
+                <Field label="OCR Endpoint URL" k="ocr_endpoint" ph="https://api.ocr-service.com/extract" />
+              )}
+            </Section>
+            <Section title="Metadata Extraction (LLM)">
+              <Sel
+                label="LLM Model" k="metadata_model"
+                opts={[
+                  { v: 'gemini-2.5-flash', l: 'Gemini 2.5 Flash (Google)' },
+                  { v: 'gemini-2.0-pro',   l: 'Gemini 2.0 Pro (Google)' },
+                  { v: 'gpt-4o',           l: 'GPT-4o (OpenAI)' },
+                  { v: 'claude-3-5-sonnet',l: 'Claude 3.5 Sonnet (Anthropic)' },
+                ]}
+                hint="Extracts structured metadata from each document."
+              />
+              <TA
+                label="Metadata Schema (JSON)" k="metadata_schema_json"
+                ph={'{\n  "fields": [\n    { "name": "title", "type": "string" }\n  ]\n}'}
+                hint="Leave empty to let the model auto-detect entities."
+              />
+            </Section>
+          </>)}
+
+          {node.tile_type === 'data_processing' && (<>
+            <Sel
+              label="Embedding Provider" k="embedding_provider"
+              opts={[
+                { v: 'ollama',  l: 'Ollama (local)' },
+                { v: 'google',  l: 'Google Cloud (Vertex AI)' },
+                { v: 'aws',     l: 'AWS Bedrock' },
+                { v: 'openai',  l: 'OpenAI' },
+              ]}
+            />
+            <Field
+              label="Embedding Model" k="embedding_model"
+              ph="e.g. mxbai-embed-large, text-embedding-004"
+              hint="Leave blank to use the provider default."
+            />
+            <Section title="Storage">
+              <Toggle label="Store chunks in Supabase" k="persist_in_supabase" hint="Saves each chunk + embedding for auditing." />
+            </Section>
+          </>)}
+
+          {node.tile_type === 'knowledge_base' && (<>
+            <Field
+              label="Vector DB Endpoint" k="vector_db_endpoint"
+              ph="https://xxxx-xxxx.aws.cloud.qdrant.io"
+              hint="Your Qdrant Cloud cluster URL or any Qdrant-compatible endpoint."
+            />
+            <Field
+              label="Vector DB API Key" k="vector_db_api_key" type="password"
+              ph="••••••••••••"
+              hint="API key for authenticating with Qdrant Cloud."
+            />
+            <Field
+              label="Index / Collection Name" k="index_name"
+              ph="my-knowledge-base-v1"
+              hint='This name will be selectable in the "Create Tool" tab when adding a Knowledge Base.'
+            />
+          </>)}
+        </div>
+
+        {/* Footer */}
+        <div className="flex gap-2 justify-end px-5 py-4 border-t border-gray-800 rounded-b-2xl">
+          <button onClick={onClose} className="px-4 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-sm text-gray-300 transition">
+            Cancel
+          </button>
+          <button
+            onClick={() => { onSave(node.id, cfg); onClose(); }}
+            className="px-4 py-1.5 rounded-lg text-sm font-semibold text-white transition"
+            style={{ background: m.accent }}
+          >
+            Apply Changes
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// Main RecipeBuilder
+// ═══════════════════════════════════════════════════════════════════════════════
 const RecipeBuilder: React.FC = () => {
-  const [recipes, setRecipes] = useState<Recipe[]>([]);
-  const [selectedRecipeId, setSelectedRecipeId] = useState<number | null>(null);
-  const [name, setName] = useState('');
-  const [description, setDescription] = useState('');
-  const [recipeType, setRecipeType] = useState<'knowledge_base'>('knowledge_base');
-  const [useDefaultPromptOpen, setUseDefaultPromptOpen] = useState(true);
-  const [nodes, setNodes] = useState<RecipeNode[]>([]);
-  const [edges, setEdges] = useState<RecipeEdge[]>([]);
-  const [runs, setRuns] = useState<RecipeRun[]>([]);
-  const [saveMessage, setSaveMessage] = useState('');
-  const [running, setRunning] = useState(false);
-  const dragRef = useRef<{ nodeId: string; offsetX: number; offsetY: number } | null>(null);
-  const canvasRef = useRef<HTMLDivElement | null>(null);
+  // ── Recipe state ──────────────────────────────────────────────────────────
+  const [recipes, setRecipes]           = useState<Recipe[]>([]);
+  const [selectedId, setSelectedId]     = useState<number | null>(null);
+  const [name, setName]                 = useState('');
+  const [description, setDescription]  = useState('');
+  const [recipeType, setRecipeType]     = useState<'knowledge_base'>('knowledge_base');
+  const [nodes, setNodes]               = useState<RecipeNode[]>([]);
+  const [edges, setEdges]               = useState<RecipeEdge[]>([]);
+  const [runs, setRuns]                 = useState<RecipeRun[]>([]);
+  const [msg, setMsg]                   = useState('');
+  const [running, setRunning]           = useState(false);
+  const [templatePrompt, setTemplatePrompt] = useState(true);
 
-  useEffect(() => {
-    void loadRecipes();
-  }, []);
+  // ── Canvas state ──────────────────────────────────────────────────────────
+  const [zoom, setZoom]               = useState(1);
+  const [pan, setPan]                 = useState({ x: 0, y: 0 });
+  const [editNode, setEditNode]       = useState<RecipeNode | null>(null);
+  const [connectFrom, setConnectFrom] = useState<string | null>(null);
+  const [connectMouse, setConnectMouse] = useState({ x: 0, y: 0 });
+  const [hoveredEdge, setHoveredEdge] = useState<string | null>(null);
+
+  // ── Stable refs ───────────────────────────────────────────────────────────
+  const viewRef      = useRef<HTMLDivElement>(null);
+  const panRef       = useRef(pan);
+  const zoomRef      = useRef(zoom);
+  const dragRef      = useRef<{
+    kind: 'node'; nodeId: string; ox: number; oy: number;
+  } | {
+    kind: 'pan'; sx: number; sy: number; spx: number; spy: number;
+  } | null>(null);
+  const clickStart   = useRef<{ x: number; y: number } | null>(null);
+  const wasDrag      = useRef(false);
+
+  useEffect(() => { panRef.current  = pan;  }, [pan]);
+  useEffect(() => { zoomRef.current = zoom; }, [zoom]);
+
+  // ── Coordinate helpers ────────────────────────────────────────────────────
+  const toCanvas = (sx: number, sy: number) => {
+    if (!viewRef.current) return { x: 0, y: 0 };
+    const r = viewRef.current.getBoundingClientRect();
+    return {
+      x: (sx - r.left - panRef.current.x) / zoomRef.current,
+      y: (sy - r.top  - panRef.current.y) / zoomRef.current,
+    };
+  };
+
+  // ── Load recipes on mount ─────────────────────────────────────────────────
+  useEffect(() => { void loadRecipes(); }, []);
 
   const loadRecipes = async () => {
     try {
-      const response = await recipesAPI.getAll();
-      setRecipes(response.data);
-      if (response.data.length > 0 && selectedRecipeId === null) {
-        hydrateFromRecipe(response.data[0]);
-      }
-    } catch (error) {
-      console.error('Failed to load recipes', error);
-    }
+      const res = await recipesAPI.getAll();
+      setRecipes(res.data);
+      if (res.data.length > 0) hydrateFromRecipe(res.data[0]);
+    } catch (e) { console.error('loadRecipes', e); }
   };
 
-  const loadRuns = async (recipeId: number) => {
-    try {
-      const response = await recipesAPI.getRuns(recipeId);
-      setRuns(response.data);
-    } catch (error) {
-      console.error('Failed to load runs', error);
-      setRuns([]);
-    }
+  const loadRuns = async (id: number) => {
+    try { const res = await recipesAPI.getRuns(id); setRuns(res.data); }
+    catch { setRuns([]); }
   };
 
-  const hydrateFromRecipe = (recipe: Recipe) => {
-    setSelectedRecipeId(recipe.id);
-    setName(recipe.name);
-    setDescription(recipe.description || '');
-    setRecipeType((recipe.recipe_type as 'knowledge_base') || 'knowledge_base');
-    setNodes(recipe.nodes || []);
-    setEdges(recipe.edges || []);
-    setUseDefaultPromptOpen(false);
-    void loadRuns(recipe.id);
+  const hydrateFromRecipe = (r: Recipe) => {
+    setSelectedId(r.id);
+    setName(r.name);
+    setDescription(r.description || '');
+    setRecipeType((r.recipe_type as 'knowledge_base') || 'knowledge_base');
+    setNodes(r.nodes || []);
+    setEdges(r.edges || []);
+    setTemplatePrompt(false);
+    void loadRuns(r.id);
   };
 
   const newRecipe = () => {
-    setSelectedRecipeId(null);
-    setName('');
-    setDescription('');
+    setSelectedId(null); setName(''); setDescription('');
     setRecipeType('knowledge_base');
-    setNodes([]);
-    setEdges([]);
-    setRuns([]);
-    setSaveMessage('');
-    setUseDefaultPromptOpen(true);
+    setNodes([]); setEdges([]); setRuns([]); setMsg('');
+    setTemplatePrompt(true);
+    setPan({ x: 0, y: 0 }); setZoom(1);
+    setConnectFrom(null);
   };
 
-  const applyTemplateChoice = (useDefault: boolean) => {
-    if (useDefault && recipeType === 'knowledge_base') {
-      const template = defaultKnowledgeBaseTemplate();
-      setNodes(template.nodes);
-      setEdges(template.edges);
-    } else {
-      setNodes([]);
-      setEdges([]);
-    }
-    setUseDefaultPromptOpen(false);
+  const applyTemplate = (use: boolean) => {
+    if (use && recipeType === 'knowledge_base') {
+      const t = mkTemplate(); setNodes(t.nodes); setEdges(t.edges);
+    } else { setNodes([]); setEdges([]); }
+    setTemplatePrompt(false);
   };
 
-  const addTile = (tileType: string, label: string, x = 120, y = 220) => {
-    const newNode: RecipeNode = {
-      id: `node_${crypto.randomUUID()}`,
-      tile_type: tileType,
-      label,
-      x,
-      y,
-      config: {},
-    };
-    setNodes((prev) => [...prev, newNode]);
-  };
-
-  const onDragStartPalette = (event: React.DragEvent, tileType: string, label: string) => {
-    event.dataTransfer.setData('application/json', JSON.stringify({ tileType, label }));
-  };
-
-  const onCanvasDrop = (event: React.DragEvent) => {
-    event.preventDefault();
-    const raw = event.dataTransfer.getData('application/json');
-    if (!raw || !canvasRef.current) return;
-    const payload = JSON.parse(raw) as { tileType: string; label: string };
-    const rect = canvasRef.current.getBoundingClientRect();
-    addTile(payload.tileType, payload.label, event.clientX - rect.left - 60, event.clientY - rect.top - 20);
-  };
-
-  const onNodeMouseDown = (event: React.MouseEvent, nodeId: string) => {
-    if (!canvasRef.current) return;
-    const node = nodes.find((n) => n.id === nodeId);
-    if (!node) return;
-    const rect = canvasRef.current.getBoundingClientRect();
-    dragRef.current = {
-      nodeId,
-      offsetX: event.clientX - rect.left - node.x,
-      offsetY: event.clientY - rect.top - node.y,
-    };
-  };
-
-  const onCanvasMouseMove = (event: React.MouseEvent) => {
-    if (!dragRef.current || !canvasRef.current) return;
-    const rect = canvasRef.current.getBoundingClientRect();
-    const x = event.clientX - rect.left - dragRef.current.offsetX;
-    const y = event.clientY - rect.top - dragRef.current.offsetY;
-    setNodes((prev) =>
-      prev.map((node) => (node.id === dragRef.current?.nodeId ? { ...node, x: Math.max(0, x), y: Math.max(0, y) } : node))
-    );
-  };
-
-  const stopDrag = () => {
-    dragRef.current = null;
-  };
-
-  const addEdge = (source: string, target: string) => {
-    if (!source || !target || source === target) return;
-    const exists = edges.some((edge) => edge.source === source && edge.target === target);
-    if (exists) return;
-    setEdges((prev) => [...prev, { id: `edge_${crypto.randomUUID()}`, source, target }]);
-  };
-
-  const updateNodeConfig = (nodeId: string, key: string, value: string | boolean) => {
-    setNodes((prev) =>
-      prev.map((node) =>
-        node.id === nodeId
-          ? { ...node, config: { ...node.config, [key]: value } }
-          : node
-      )
-    );
-  };
-
+  // ── Save / Run ────────────────────────────────────────────────────────────
   const saveRecipe = async () => {
-    if (!name.trim()) {
-      setSaveMessage('Recipe name is required.');
-      return;
-    }
+    if (!name.trim()) { setMsg('Recipe name is required.'); return; }
     const payload = {
-      name: name.trim(),
-      description: description.trim(),
-      recipe_type: recipeType,
-      use_default_template: false,
-      nodes,
-      edges,
-      settings: {},
+      name: name.trim(), description: description.trim(),
+      recipe_type: recipeType, use_default_template: false,
+      nodes, edges, settings: {},
     };
     try {
-      if (selectedRecipeId) {
-        const response = await recipesAPI.update(selectedRecipeId, payload);
-        setRecipes((prev) => prev.map((item) => (item.id === response.data.id ? response.data : item)));
-        setSaveMessage('Recipe updated.');
+      if (selectedId) {
+        const res = await recipesAPI.update(selectedId, payload);
+        setRecipes((p) => p.map((r) => (r.id === res.data.id ? res.data : r)));
+        setMsg('Saved ✓');
       } else {
-        const response = await recipesAPI.create(payload);
-        setRecipes((prev) => [response.data, ...prev]);
-        setSelectedRecipeId(response.data.id);
-        setSaveMessage('Recipe created.');
-        void loadRuns(response.data.id);
+        const res = await recipesAPI.create(payload);
+        setRecipes((p) => [res.data, ...p]);
+        setSelectedId(res.data.id);
+        void loadRuns(res.data.id);
+        setMsg('Created ✓');
       }
-    } catch (error) {
-      console.error('Failed to save recipe', error);
-      setSaveMessage('Failed to save recipe.');
-    }
+    } catch { setMsg('Failed to save.'); }
   };
 
   const runRecipe = async () => {
-    if (!selectedRecipeId) {
-      setSaveMessage('Save recipe before running.');
-      return;
-    }
+    if (!selectedId) { setMsg('Save before running.'); return; }
     setRunning(true);
     try {
-      const response = await recipesAPI.run(selectedRecipeId);
-      setRuns((prev) => [response.data, ...prev]);
-      setSaveMessage(`Run started: ${response.data.run_id}`);
-    } catch (error) {
-      console.error('Failed to run recipe', error);
-      setSaveMessage('Failed to start run.');
-    } finally {
-      setRunning(false);
-    }
+      const res = await recipesAPI.run(selectedId);
+      setRuns((p) => [res.data, ...p]);
+      setMsg(`Run started ✓`);
+    } catch { setMsg('Failed to start run.'); }
+    finally { setRunning(false); }
   };
 
+  // ── Node helpers ──────────────────────────────────────────────────────────
+  const addTile = (tileType: string, label: string, x: number, y: number) =>
+    setNodes((p) => [...p, { id: `node_${crypto.randomUUID()}`, tile_type: tileType, label, x, y, config: {} }]);
+
+  const delNode = (nodeId: string) => {
+    setNodes((p) => p.filter((n) => n.id !== nodeId));
+    setEdges((p) => p.filter((e) => e.source !== nodeId && e.target !== nodeId));
+    if (connectFrom === nodeId) setConnectFrom(null);
+  };
+
+  const updateConfig = (nodeId: string, cfg: Record<string, unknown>) =>
+    setNodes((p) => p.map((n) => (n.id === nodeId ? { ...n, config: cfg } : n)));
+
+  // ── Edge helpers ──────────────────────────────────────────────────────────
+  const addEdge = (src: string, tgt: string) => {
+    if (!src || !tgt || src === tgt) return;
+    if (edges.some((e) => e.source === src && e.target === tgt)) return;
+    setEdges((p) => [...p, { id: `edge_${crypto.randomUUID()}`, source: src, target: tgt }]);
+  };
+
+  const delEdge = (edgeId: string) => setEdges((p) => p.filter((e) => e.id !== edgeId));
+
+  // ── Zoom (wheel) ──────────────────────────────────────────────────────────
+  useEffect(() => {
+    const el = viewRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor  = e.deltaY > 0 ? 0.9 : 1.1;
+      const newZ    = Math.min(Math.max(zoomRef.current * factor, 0.2), 2.5);
+      const r       = el.getBoundingClientRect();
+      const cx      = e.clientX - r.left;
+      const cy      = e.clientY - r.top;
+      const cxC     = (cx - panRef.current.x) / zoomRef.current;
+      const cyC     = (cy - panRef.current.y) / zoomRef.current;
+      setPan({ x: cx - cxC * newZ, y: cy - cyC * newZ });
+      setZoom(newZ);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  // ── Mouse handlers ────────────────────────────────────────────────────────
+  /** Background mousedown → start pan (tiles stop propagation before this fires) */
+  const handleViewportDown = (e: React.MouseEvent) => {
+    if (connectFrom) { setConnectFrom(null); return; }
+    dragRef.current = {
+      kind: 'pan',
+      sx: e.clientX, sy: e.clientY,
+      spx: panRef.current.x, spy: panRef.current.y,
+    };
+    e.preventDefault();
+  };
+
+  const handleNodeDown = (e: React.MouseEvent, node: RecipeNode) => {
+    e.stopPropagation();
+    if (connectFrom) { setConnectFrom(null); return; }
+    clickStart.current = { x: e.clientX, y: e.clientY };
+    wasDrag.current    = false;
+    const r = viewRef.current!.getBoundingClientRect();
+    dragRef.current = {
+      kind: 'node', nodeId: node.id,
+      ox: (e.clientX - r.left - panRef.current.x) / zoomRef.current - node.x,
+      oy: (e.clientY - r.top  - panRef.current.y) / zoomRef.current - node.y,
+    };
+    e.preventDefault();
+  };
+
+  const handleNodeUp = (e: React.MouseEvent, node: RecipeNode) => {
+    if (!wasDrag.current && clickStart.current) {
+      const dx = Math.abs(e.clientX - clickStart.current.x);
+      const dy = Math.abs(e.clientY - clickStart.current.y);
+      if (dx < 5 && dy < 5) setEditNode(node);
+    }
+    clickStart.current = null;
+  };
+
+  const handleMouseMove = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d) {
+      if (connectFrom) setConnectMouse(toCanvas(e.clientX, e.clientY));
+      return;
+    }
+    if (d.kind === 'pan') {
+      setPan({ x: d.spx + e.clientX - d.sx, y: d.spy + e.clientY - d.sy });
+    } else {
+      wasDrag.current = true;
+      const pos = toCanvas(e.clientX, e.clientY);
+      setNodes((p) =>
+        p.map((n) =>
+          n.id === d.nodeId
+            ? { ...n, x: Math.max(0, pos.x - d.ox), y: Math.max(0, pos.y - d.oy) }
+            : n
+        )
+      );
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connectFrom]);
+
+  const handleMouseUp = useCallback(() => { dragRef.current = null; }, []);
+
+  // ── Palette drag-drop ─────────────────────────────────────────────────────
+  const onPaletteDragStart = (e: React.DragEvent, tileType: string, label: string) =>
+    e.dataTransfer.setData('application/json', JSON.stringify({ tileType, label }));
+
+  const onCanvasDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    const raw = e.dataTransfer.getData('application/json');
+    if (!raw) return;
+    const { tileType, label } = JSON.parse(raw) as { tileType: string; label: string };
+    const pos = toCanvas(e.clientX, e.clientY);
+    addTile(tileType, label, pos.x - TW / 2, pos.y - TH / 2);
+  };
+
+  // ── Port positions (canvas coords) ────────────────────────────────────────
+  const inPort  = (n: RecipeNode) => ({ x: n.x,      y: n.y + TH / 2 });
+  const outPort = (n: RecipeNode) => ({ x: n.x + TW, y: n.y + TH / 2 });
+
+  // ── Derived ───────────────────────────────────────────────────────────────
+  const hexId  = selectedId ? selectedId.toString(16).padStart(8, '0').toUpperCase() : null;
+  const dotGap = 24 * zoom;
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // Render
+  // ═══════════════════════════════════════════════════════════════════════════
   return (
-    <div className="flex-1 bg-gray-950 text-gray-100 p-4 overflow-hidden">
-      <div className="flex items-center justify-between mb-3">
-        <h2 className="text-xl font-semibold">Recipe Builder</h2>
-        <div className="flex gap-2">
-          <button onClick={newRecipe} className="px-3 py-2 rounded bg-gray-800 hover:bg-gray-700 text-sm">
-            <Plus size={14} className="inline mr-2" />
-            New Recipe
+    <div className="flex flex-col flex-1 overflow-hidden" style={{ height: '100%', background: '#0a0a0f' }}>
+
+      {/* ── Top Bar ───────────────────────────────────────────────────────── */}
+      <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/5 bg-gray-900/70 backdrop-blur-sm flex-shrink-0">
+        <div className="flex items-center gap-3">
+          <h2 className="text-sm font-semibold text-gray-100 tracking-tight">Recipe Builder</h2>
+          {hexId && (
+            <span className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-gray-800 border border-gray-700/80 text-[10px] text-gray-500 font-mono">
+              <Hash size={9} />
+              {hexId}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button onClick={newRecipe}   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-xs font-medium text-gray-200 transition">
+            <Plus size={12} /> New
           </button>
-          <button onClick={saveRecipe} className="px-3 py-2 rounded bg-primary-600 hover:bg-primary-500 text-sm">
-            <Save size={14} className="inline mr-2" />
-            Save
+          <button onClick={saveRecipe}  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white transition">
+            <Save size={12} /> Save
           </button>
-          <button
-            onClick={runRecipe}
-            disabled={running}
-            className="px-3 py-2 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-sm"
+          <button onClick={runRecipe} disabled={running}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-medium text-white transition"
           >
-            <Play size={14} className="inline mr-2" />
-            Run
+            <Play size={12} fill="currentColor" /> {running ? 'Running…' : 'Run'}
           </button>
         </div>
       </div>
 
-      <div className="grid grid-cols-12 gap-4 h-[calc(100%-44px)]">
-        <div className="col-span-3 bg-gray-900 border border-gray-800 rounded p-3 overflow-y-auto">
-          <label className="text-xs text-gray-400">Saved Recipes</label>
-          <select
-            value={selectedRecipeId ?? ''}
-            onChange={(event) => {
-              const id = Number(event.target.value);
-              const recipe = recipes.find((item) => item.id === id);
-              if (recipe) hydrateFromRecipe(recipe);
-            }}
-            className="w-full mt-1 mb-3 bg-gray-800 border border-gray-700 rounded px-2 py-2 text-sm"
-          >
-            <option value="">Select recipe</option>
-            {recipes.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
+      {/* ── Body ──────────────────────────────────────────────────────────── */}
+      <div className="flex flex-1 min-h-0">
 
-          <label className="text-xs text-gray-400">Recipe Name</label>
-          <input
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            className="w-full mt-1 mb-3 bg-gray-800 border border-gray-700 rounded px-2 py-2 text-sm"
-            placeholder="Knowledge Base Recipe"
-          />
+        {/* Left panel */}
+        <div className="w-60 flex-shrink-0 border-r border-white/5 bg-gray-900/30 flex flex-col overflow-hidden">
+          <div className="flex-1 overflow-y-auto p-4 space-y-4">
 
-          <label className="text-xs text-gray-400">Description</label>
-          <textarea
-            value={description}
-            onChange={(event) => setDescription(event.target.value)}
-            className="w-full mt-1 mb-3 bg-gray-800 border border-gray-700 rounded px-2 py-2 text-sm h-20"
-            placeholder="Describe this pipeline..."
-          />
-
-          <label className="text-xs text-gray-400">Recipe Type</label>
-          <select
-            value={recipeType}
-            onChange={(event) => setRecipeType(event.target.value as 'knowledge_base')}
-            className="w-full mt-1 mb-4 bg-gray-800 border border-gray-700 rounded px-2 py-2 text-sm"
-          >
-            <option value="knowledge_base">Knowledge Base Recipe</option>
-          </select>
-
-          <div className="text-xs text-gray-400 mb-2">Palette (Drag to canvas)</div>
-          <div className="space-y-2">
-            {TILE_LIBRARY.map((tile) => (
-              <div
-                key={tile.tile_type}
-                draggable
-                onDragStart={(event) => onDragStartPalette(event, tile.tile_type, tile.label)}
-                className="cursor-grab rounded border border-gray-700 bg-gray-800 px-2 py-2 text-sm"
+            {/* Recipe selector */}
+            <div>
+              <label className="text-[10px] font-bold text-gray-600 uppercase tracking-widest">Saved</label>
+              <select
+                value={selectedId ?? ''}
+                onChange={(e) => { const r = recipes.find((x) => x.id === Number(e.target.value)); if (r) hydrateFromRecipe(r); }}
+                className="w-full mt-1 bg-gray-800 border border-gray-700/60 rounded-lg px-2.5 py-1.5 text-xs text-gray-200 focus:outline-none focus:ring-1 focus:ring-gray-600"
               >
-                {tile.label}
-              </div>
-            ))}
-          </div>
+                <option value="">Select recipe…</option>
+                {recipes.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+              </select>
+            </div>
 
-          <div className="mt-4 text-xs text-gray-400">Run Logs</div>
-          <div className="mt-2 space-y-2 max-h-40 overflow-auto">
-            {runs.map((run) => (
-              <div key={run.id} className="rounded border border-gray-700 bg-gray-800 p-2 text-xs">
-                <div className="font-medium">{run.run_id}</div>
-                <div className="text-gray-400">{run.status}</div>
+            {/* Name */}
+            <div>
+              <label className="text-[10px] font-bold text-gray-600 uppercase tracking-widest">Name</label>
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="w-full mt-1 bg-gray-800 border border-gray-700/60 rounded-lg px-2.5 py-1.5 text-xs text-gray-200 focus:outline-none focus:ring-1 focus:ring-gray-600 placeholder-gray-600"
+                placeholder="My Knowledge Base"
+              />
+            </div>
+
+            {/* Description */}
+            <div>
+              <label className="text-[10px] font-bold text-gray-600 uppercase tracking-widest">Description</label>
+              <textarea
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                className="w-full mt-1 bg-gray-800 border border-gray-700/60 rounded-lg px-2.5 py-1.5 text-xs text-gray-200 focus:outline-none focus:ring-1 focus:ring-gray-600 placeholder-gray-600 h-14 resize-none"
+                placeholder="Describe this pipeline…"
+              />
+            </div>
+
+            {/* Type */}
+            <div>
+              <label className="text-[10px] font-bold text-gray-600 uppercase tracking-widest">Type</label>
+              <select
+                value={recipeType}
+                onChange={(e) => setRecipeType(e.target.value as 'knowledge_base')}
+                className="w-full mt-1 bg-gray-800 border border-gray-700/60 rounded-lg px-2.5 py-1.5 text-xs text-gray-200 focus:outline-none"
+              >
+                <option value="knowledge_base">Knowledge Base Recipe</option>
+              </select>
+            </div>
+
+            {/* Palette */}
+            <div>
+              <label className="text-[10px] font-bold text-gray-600 uppercase tracking-widest">Palette · drag to canvas</label>
+              <div className="mt-2 space-y-1.5">
+                {PALETTE.map((t) => {
+                  const m = TILE_META[t.tile_type];
+                  return (
+                    <div
+                      key={t.tile_type}
+                      draggable
+                      onDragStart={(e) => onPaletteDragStart(e, t.tile_type, t.label)}
+                      className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg border cursor-grab active:cursor-grabbing hover:brightness-110 transition"
+                      style={{ background: m.bg, borderColor: m.border }}
+                    >
+                      <m.Icon size={12} style={{ color: m.accent, flexShrink: 0 }} />
+                      <span className="text-[11px] font-medium" style={{ color: m.accent }}>{m.label}</span>
+                    </div>
+                  );
+                })}
               </div>
-            ))}
+            </div>
+
+            {/* Run logs */}
+            <div>
+              <label className="text-[10px] font-bold text-gray-600 uppercase tracking-widest">Run Logs</label>
+              {runs.length === 0
+                ? <p className="text-xs text-gray-700 mt-2 italic">No runs yet.</p>
+                : (
+                  <div className="mt-2 space-y-1.5 max-h-40 overflow-y-auto">
+                    {runs.map((r) => (
+                      <div key={r.id} className="px-2.5 py-2 rounded-lg bg-gray-800/60 border border-gray-700/50">
+                        <div className="text-[10px] font-mono text-gray-400 truncate">{r.run_id}</div>
+                        <div className={`text-[10px] mt-0.5 ${r.status === 'completed' ? 'text-emerald-400' : r.status === 'failed' ? 'text-red-400' : 'text-amber-400'}`}>
+                          {r.status}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )
+              }
+              {msg && (
+                <p className="text-[11px] mt-3 px-2.5 py-1.5 rounded-lg bg-gray-800/50 text-gray-400">{msg}</p>
+              )}
+            </div>
+
           </div>
-          {saveMessage ? <p className="text-xs mt-3 text-gray-300">{saveMessage}</p> : null}
         </div>
 
-        <div className="col-span-9 bg-gray-900 border border-gray-800 rounded p-2 relative overflow-hidden">
-          {useDefaultPromptOpen ? (
-            <div className="absolute inset-0 z-10 bg-black/50 flex items-center justify-center">
-              <div className="bg-gray-900 border border-gray-700 rounded p-4 w-[420px]">
-                <h3 className="font-semibold mb-2">Use default template?</h3>
-                <p className="text-sm text-gray-300 mb-4">
-                  Start with a pre-built Knowledge Base pipeline (Data Source → Dataset → Data Processing → Knowledge Base).
+        {/* ── Canvas ──────────────────────────────────────────────────────── */}
+        <div
+          ref={viewRef}
+          className="relative flex-1 min-w-0 overflow-hidden"
+          onMouseDown={handleViewportDown}
+          onMouseMove={handleMouseMove}
+          onMouseUp={handleMouseUp}
+          onMouseLeave={handleMouseUp}
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={onCanvasDrop}
+          onKeyDown={(e) => { if (e.key === 'Escape') setConnectFrom(null); }}
+          tabIndex={-1}
+          style={{
+            background: '#0a0a0f',
+            backgroundImage: `radial-gradient(circle, #1d2433 1.5px, transparent 1.5px)`,
+            backgroundSize: `${dotGap}px ${dotGap}px`,
+            backgroundPosition: `${pan.x % dotGap}px ${pan.y % dotGap}px`,
+            cursor: connectFrom ? 'crosshair' : 'default',
+            userSelect: 'none',
+            outline: 'none',
+          }}
+        >
+          {/* Template prompt overlay */}
+          {templatePrompt && (
+            <div className="absolute inset-0 z-20 bg-black/75 backdrop-blur-sm flex items-center justify-center">
+              <div className="bg-gray-900 border border-gray-700/80 rounded-2xl p-6 w-[400px] shadow-2xl">
+                <div className="w-11 h-11 rounded-xl bg-indigo-900/50 border border-indigo-700/60 flex items-center justify-center mb-4">
+                  <BookOpen size={20} className="text-indigo-400" />
+                </div>
+                <h3 className="font-semibold text-gray-100 mb-1">Start with a template?</h3>
+                <p className="text-sm text-gray-400 mb-5 leading-relaxed">
+                  Load the Knowledge Base pipeline:<br />
+                  <span className="text-gray-300 font-medium">Data Source → Dataset → Data Processing → Knowledge Base</span>
                 </p>
                 <div className="flex gap-2 justify-end">
-                  <button onClick={() => applyTemplateChoice(false)} className="px-3 py-2 rounded bg-gray-700 text-sm">
-                    No, start empty
+                  <button onClick={() => applyTemplate(false)} className="px-4 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 text-sm transition">
+                    Start empty
                   </button>
-                  <button onClick={() => applyTemplateChoice(true)} className="px-3 py-2 rounded bg-primary-600 text-sm">
-                    Yes, use template
+                  <button onClick={() => applyTemplate(true)} className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium transition">
+                    Use template
                   </button>
                 </div>
               </div>
             </div>
-          ) : null}
+          )}
 
+          {/* Connecting-mode hint */}
+          {connectFrom && (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10 px-3 py-1.5 rounded-full bg-indigo-600/90 backdrop-blur text-xs text-white shadow-lg pointer-events-none">
+              Click the <strong>input port ●</strong> on a tile to connect &nbsp;·&nbsp; <kbd className="bg-white/20 px-1.5 rounded text-[10px]">Esc</kbd> to cancel
+            </div>
+          )}
+
+          {/* Empty-state hint */}
+          {!templatePrompt && nodes.length === 0 && (
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+              <div className="text-center opacity-20">
+                <BookOpen size={44} className="mx-auto mb-3 text-gray-500" />
+                <p className="text-sm text-gray-400">Drag tiles from the palette to build your pipeline</p>
+              </div>
+            </div>
+          )}
+
+          {/* ── Transformed canvas content (zoom + pan) ── */}
           <div
-            ref={canvasRef}
-            onDragOver={(event) => event.preventDefault()}
-            onDrop={onCanvasDrop}
-            onMouseMove={onCanvasMouseMove}
-            onMouseUp={stopDrag}
-            onMouseLeave={stopDrag}
-            className="relative w-full h-full rounded bg-gray-950"
+            style={{
+              transform: `translate(${pan.x}px,${pan.y}px) scale(${zoom})`,
+              transformOrigin: '0 0',
+              width: 4000, height: 3000,
+              position: 'absolute',
+            }}
           >
-            <svg className="absolute inset-0 w-full h-full pointer-events-none">
+            {/* SVG layer: edges + connecting preview */}
+            <svg
+              width={4000} height={3000}
+              style={{ position: 'absolute', inset: 0, overflow: 'visible', pointerEvents: 'none' }}
+            >
+              <defs>
+                <marker id="arrow-normal" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+                  <path d="M0,0 L0,6 L6,3 z" fill="#6366f1" fillOpacity="0.7" />
+                </marker>
+                <marker id="arrow-hover" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+                  <path d="M0,0 L0,6 L6,3 z" fill="#f87171" />
+                </marker>
+              </defs>
+
               {edges.map((edge) => {
-                const source = nodes.find((node) => node.id === edge.source);
-                const target = nodes.find((node) => node.id === edge.target);
-                if (!source || !target) return null;
-                const x1 = source.x + boxWidth;
-                const y1 = source.y + boxHeight / 2;
-                const x2 = target.x;
-                const y2 = target.y + boxHeight / 2;
+                const src = nodes.find((n) => n.id === edge.source);
+                const tgt = nodes.find((n) => n.id === edge.target);
+                if (!src || !tgt) return null;
+                const sp  = outPort(src);
+                const tp  = inPort(tgt);
+                const cpx = (sp.x + tp.x) / 2;
+                const d   = `M ${sp.x} ${sp.y} C ${cpx} ${sp.y}, ${cpx} ${tp.y}, ${tp.x} ${tp.y}`;
+                const isHovered = hoveredEdge === edge.id;
                 return (
-                  <path
+                  <g
                     key={edge.id}
-                    d={`M ${x1} ${y1} C ${x1 + 60} ${y1}, ${x2 - 60} ${y2}, ${x2} ${y2}`}
-                    stroke="#7c83ff"
-                    fill="none"
-                    strokeWidth="2"
-                  />
+                    style={{ pointerEvents: 'all', cursor: 'pointer' }}
+                    onClick={() => delEdge(edge.id)}
+                    onMouseEnter={() => setHoveredEdge(edge.id)}
+                    onMouseLeave={() => setHoveredEdge(null)}
+                  >
+                    {/* Wide invisible hit target */}
+                    <path d={d} stroke="transparent" strokeWidth={14} fill="none" />
+                    {/* Visible edge */}
+                    <path
+                      d={d}
+                      stroke={isHovered ? '#f87171' : '#6366f1'}
+                      strokeWidth={isHovered ? 2.5 : 1.8}
+                      fill="none"
+                      strokeOpacity={isHovered ? 1 : 0.65}
+                      markerEnd={isHovered ? 'url(#arrow-hover)' : 'url(#arrow-normal)'}
+                      style={{ transition: 'stroke 0.15s, stroke-width 0.15s' }}
+                    />
+                    {/* Delete hint on hover */}
+                    {isHovered && (() => {
+                      const mx = (sp.x + tp.x) / 2;
+                      const my = (sp.y + tp.y) / 2;
+                      return (
+                        <g transform={`translate(${mx},${my})`}>
+                          <circle r={9} fill="#1f2937" stroke="#374151" />
+                          <line x1={-3} y1={-3} x2={3} y2={3} stroke="#f87171" strokeWidth={1.5} strokeLinecap="round" />
+                          <line x1={3} y1={-3} x2={-3} y2={3} stroke="#f87171" strokeWidth={1.5} strokeLinecap="round" />
+                        </g>
+                      );
+                    })()}
+                  </g>
                 );
               })}
+
+              {/* Connecting preview line */}
+              {connectFrom && (() => {
+                const src = nodes.find((n) => n.id === connectFrom);
+                if (!src) return null;
+                const sp  = outPort(src);
+                const cpx = (sp.x + connectMouse.x) / 2;
+                const d   = `M ${sp.x} ${sp.y} C ${cpx} ${sp.y}, ${cpx} ${connectMouse.y}, ${connectMouse.x} ${connectMouse.y}`;
+                return (
+                  <path d={d} stroke="#818cf8" strokeWidth={1.8} fill="none" strokeDasharray="6 3" strokeOpacity={0.9} />
+                );
+              })()}
             </svg>
 
-            {nodes.map((node) => (
-              <div
-                key={node.id}
-                style={{ left: node.x, top: node.y, width: boxWidth, minHeight: boxHeight }}
-                className="absolute rounded border border-gray-700 bg-gray-900 p-2 shadow-lg"
-              >
-                <div
-                  onMouseDown={(event) => onNodeMouseDown(event, node.id)}
-                  className="text-sm font-semibold cursor-move border-b border-gray-700 pb-1 mb-2"
-                >
-                  {node.label}
-                </div>
-                <div className="space-y-1">
-                  {node.tile_type === 'data_source' ? (
-                    <input
-                      value={String(node.config.drive_folder_link || '')}
-                      onChange={(event) => updateNodeConfig(node.id, 'drive_folder_link', event.target.value)}
-                      className="w-full bg-gray-800 border border-gray-700 rounded px-1 py-1 text-xs"
-                      placeholder="Google Drive folder link"
-                    />
-                  ) : null}
+            {/* Tile nodes */}
+            {nodes.map((node) => {
+              const m         = TILE_META[node.tile_type as TTile];
+              const isConnSrc = connectFrom === node.id;
 
-                  {node.tile_type === 'dataset' ? (
-                    <>
-                      <input
-                        value={String(node.config.dataset_name || '')}
-                        onChange={(event) => updateNodeConfig(node.id, 'dataset_name', event.target.value)}
-                        className="w-full bg-gray-800 border border-gray-700 rounded px-1 py-1 text-xs"
-                        placeholder="Dataset name"
-                      />
-                      <select
-                        value={String(node.config.ocr_mode || 'pymupdf')}
-                        onChange={(event) => updateNodeConfig(node.id, 'ocr_mode', event.target.value)}
-                        className="w-full bg-gray-800 border border-gray-700 rounded px-1 py-1 text-xs"
-                      >
-                        <option value="pymupdf">PyMuPDF OCR/Text</option>
-                        <option value="endpoint">OCR Endpoint</option>
-                      </select>
-                      {String(node.config.ocr_mode || 'pymupdf') === 'endpoint' ? (
-                        <input
-                          value={String(node.config.ocr_endpoint || '')}
-                          onChange={(event) => updateNodeConfig(node.id, 'ocr_endpoint', event.target.value)}
-                          className="w-full bg-gray-800 border border-gray-700 rounded px-1 py-1 text-xs"
-                          placeholder="OCR endpoint URL"
-                        />
-                      ) : null}
-                    </>
-                  ) : null}
+              return (
+                <div key={node.id} style={{ position: 'absolute', left: node.x, top: node.y, width: TW, height: TH }}>
 
-                  {node.tile_type === 'data_processing' ? (
-                    <select
-                      value={String(node.config.embedding_provider || 'ollama')}
-                      onChange={(event) => updateNodeConfig(node.id, 'embedding_provider', event.target.value)}
-                      className="w-full bg-gray-800 border border-gray-700 rounded px-1 py-1 text-xs"
-                    >
-                      <option value="ollama">Ollama</option>
-                      <option value="google">Google</option>
-                      <option value="aws">AWS</option>
-                    </select>
-                  ) : null}
+                  {/* Input port (left) */}
+                  <div
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (connectFrom && connectFrom !== node.id) {
+                        addEdge(connectFrom, node.id);
+                        setConnectFrom(null);
+                      }
+                    }}
+                    style={{
+                      position: 'absolute', left: -PR, top: TH / 2 - PR,
+                      width: PR * 2, height: PR * 2, borderRadius: '50%', zIndex: 10,
+                      background: connectFrom && connectFrom !== node.id ? m.accent : '#111827',
+                      border: `2px solid ${connectFrom && connectFrom !== node.id ? m.accent : '#374151'}`,
+                      cursor: connectFrom ? 'crosshair' : 'default',
+                      boxShadow: connectFrom && connectFrom !== node.id ? `0 0 12px ${m.accent}` : 'none',
+                      transition: 'all 0.15s',
+                    }}
+                  />
 
-                  {node.tile_type === 'knowledge_base' ? (
-                    <>
-                      <input
-                        value={String(node.config.vector_db_endpoint || '')}
-                        onChange={(event) => updateNodeConfig(node.id, 'vector_db_endpoint', event.target.value)}
-                        className="w-full bg-gray-800 border border-gray-700 rounded px-1 py-1 text-xs"
-                        placeholder="Vector DB endpoint"
-                      />
-                      <input
-                        value={String(node.config.index_name || '')}
-                        onChange={(event) => updateNodeConfig(node.id, 'index_name', event.target.value)}
-                        className="w-full bg-gray-800 border border-gray-700 rounded px-1 py-1 text-xs"
-                        placeholder="Index name"
-                      />
-                    </>
-                  ) : null}
-                </div>
-                <div className="mt-2">
-                  <select
-                    defaultValue=""
-                    onChange={(event) => addEdge(node.id, event.target.value)}
-                    className="w-full bg-gray-800 border border-gray-700 rounded px-1 py-1 text-xs"
+                  {/* Tile body */}
+                  <div
+                    onMouseDown={(e) => handleNodeDown(e, node)}
+                    onMouseUp={(e) => handleNodeUp(e, node)}
+                    style={{
+                      width: '100%', height: '100%',
+                      background: m.bg,
+                      border: `1px solid ${isConnSrc ? m.accent : m.border}`,
+                      borderLeft: `3px solid ${m.accent}`,
+                      borderRadius: 10,
+                      cursor: 'grab',
+                      boxShadow: isConnSrc
+                        ? `0 0 0 2px ${m.accent}50, 0 8px 28px rgba(0,0,0,0.55)`
+                        : '0 4px 18px rgba(0,0,0,0.45)',
+                      transition: 'box-shadow 0.15s, border-color 0.15s',
+                      position: 'relative',
+                      overflow: 'hidden',
+                    }}
                   >
-                    <option value="">Connect to...</option>
-                    {nodes
-                      .filter((candidate) => candidate.id !== node.id)
-                      .map((candidate) => (
-                        <option key={candidate.id} value={candidate.id}>
-                          {candidate.label}
-                        </option>
-                      ))}
-                  </select>
+                    {/* Subtle inner gradient */}
+                    <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(135deg, ${m.accent}08 0%, transparent 60%)`, pointerEvents: 'none' }} />
+
+                    {/* Delete button */}
+                    <button
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => { e.stopPropagation(); delNode(node.id); }}
+                      style={{
+                        position: 'absolute', top: 5, right: 5,
+                        width: 18, height: 18, borderRadius: 5, border: 'none',
+                        background: 'rgba(255,255,255,0.05)', cursor: 'pointer',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        color: '#4b5563', zIndex: 2,
+                      }}
+                      className="hover:!bg-red-500/25 hover:!text-red-400 transition"
+                    >
+                      <X size={9} />
+                    </button>
+
+                    {/* Content */}
+                    <div style={{ padding: '10px 26px 10px 10px', height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 5, position: 'relative', zIndex: 1 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                        <div style={{
+                          width: 27, height: 27, borderRadius: 7,
+                          background: `${m.accent}1a`,
+                          display: 'flex', alignItems: 'center', justifyContent: 'center',
+                          flexShrink: 0,
+                        }}>
+                          <m.Icon size={13} style={{ color: m.accent }} />
+                        </div>
+                        <span style={{ fontSize: 11, fontWeight: 600, color: '#e5e7eb', lineHeight: 1.2 }}>
+                          {m.label}
+                        </span>
+                      </div>
+                      <span style={{ fontSize: 10, color: '#6b7280', paddingLeft: 34, lineHeight: 1.3, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
+                        {m.sub(node.config)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Output port (right) */}
+                  <div
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setConnectFrom(node.id);
+                      setConnectMouse(outPort(node));
+                    }}
+                    style={{
+                      position: 'absolute', right: -PR, top: TH / 2 - PR,
+                      width: PR * 2, height: PR * 2, borderRadius: '50%', zIndex: 10,
+                      background: isConnSrc ? m.accent : '#111827',
+                      border: `2px solid ${isConnSrc ? m.accent : '#374151'}`,
+                      cursor: 'crosshair',
+                      boxShadow: isConnSrc ? `0 0 14px ${m.accent}` : 'none',
+                      transition: 'all 0.15s',
+                    }}
+                    title="Click to connect →"
+                  />
                 </div>
-              </div>
-            ))}
+              );
+            })}
+          </div>
+
+          {/* Zoom controls (fixed over canvas) */}
+          <div className="absolute bottom-4 right-4 flex flex-col gap-1 z-10">
+            <button
+              onClick={() => { const nz = Math.min(zoom * 1.25, 2.5); const cx = viewRef.current!.offsetWidth / 2; const cy = viewRef.current!.offsetHeight / 2; const cxC = (cx - pan.x) / zoom; const cyC = (cy - pan.y) / zoom; setPan({ x: cx - cxC * nz, y: cy - cyC * nz }); setZoom(nz); }}
+              className="w-8 h-8 rounded-lg bg-gray-800/90 border border-gray-700/60 flex items-center justify-center hover:bg-gray-700 transition text-gray-400 text-base leading-none"
+              title="Zoom in"
+            >+</button>
+            <button
+              onClick={() => { const nz = Math.max(zoom * 0.8, 0.2); const cx = viewRef.current!.offsetWidth / 2; const cy = viewRef.current!.offsetHeight / 2; const cxC = (cx - pan.x) / zoom; const cyC = (cy - pan.y) / zoom; setPan({ x: cx - cxC * nz, y: cy - cyC * nz }); setZoom(nz); }}
+              className="w-8 h-8 rounded-lg bg-gray-800/90 border border-gray-700/60 flex items-center justify-center hover:bg-gray-700 transition text-gray-400 text-base leading-none"
+              title="Zoom out"
+            >−</button>
+            <button
+              onClick={() => { setPan({ x: 0, y: 0 }); setZoom(1); }}
+              className="w-8 h-8 rounded-lg bg-gray-800/90 border border-gray-700/60 flex items-center justify-center hover:bg-gray-700 transition text-gray-500 text-[9px] font-mono"
+              title="Reset view"
+            >1:1</button>
+          </div>
+
+          {/* Zoom badge */}
+          <div className="absolute bottom-4 left-4 z-10 px-2 py-1 rounded-md bg-gray-800/70 border border-gray-700/50 text-[10px] text-gray-600 font-mono">
+            {Math.round(zoom * 100)}%
           </div>
         </div>
       </div>
+
+      {/* Config modal */}
+      {editNode && (
+        <ConfigModal
+          node={editNode}
+          onClose={() => setEditNode(null)}
+          onSave={(nodeId, cfg) => { updateConfig(nodeId, cfg); setEditNode(null); }}
+        />
+      )}
     </div>
   );
 };
