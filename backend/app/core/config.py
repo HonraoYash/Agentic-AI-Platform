@@ -6,8 +6,6 @@ from typing import Optional
 class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
     
-    # Database
-    DATABASE_URL: str = "sqlite:///./agentic_chatbot.db"
     
     # API
     API_V1_PREFIX: str = "/api/v1"
@@ -53,12 +51,20 @@ class Settings(BaseSettings):
     QDRANT_URL: Optional[str] = None
     QDRANT_API_KEY: Optional[str] = None
 
-    # Supabase — PostgreSQL direct connection (used by workspace schema)
-    # Format (Session Pooler, recommended):
-    #   postgresql://postgres.[ref]:[password]@aws-0-[region].pooler.supabase.com:6543/postgres
-    # Format (Direct connection):
-    #   postgresql://postgres:[password]@db.[ref].supabase.co:5432/postgres
-    SUPABASE_DB_URL: Optional[str] = None
+    # Email (Resend — https://resend.com)
+    RESEND_API_KEY: Optional[str] = None
+    RESEND_FROM_EMAIL: str = "noreply@resend.dev"   # replace with your verified domain
+
+    # Frontend URL (used in invitation email links)
+    FRONTEND_URL: str = "http://localhost:5173"
+
+    # ── Primary database connection ───────────────────────────────────────────
+    # Single source of truth for ALL SQLAlchemy connections (agents, tools,
+    # recipes, conversations, workspace schema, alembic migrations).
+    # Format (Session Pooler — use this):
+    #   postgresql://postgres.[ref]:[password]@aws-N-[region].pooler.supabase.com:6543/postgres
+    # NOTE: Encode special chars in the password, e.g. '@' → '%40'.
+    SUPABASE_DB_URL: str = "postgresql://postgres.kqnckakldilgjhldzxio:Lienel%404858@aws-1-us-east-2.pooler.supabase.com:6543/postgres"
     
     class Config:
         env_file = ".env"

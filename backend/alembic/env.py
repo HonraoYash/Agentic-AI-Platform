@@ -10,8 +10,8 @@ from app.models.database_models import Agent, Tool  # Import models for autogene
 # this is the Alembic Config object
 config = context.config
 
-# Override sqlalchemy.url with settings
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+# Single source of truth — mirrors the engine in database.py
+config.set_main_option("sqlalchemy.url", settings.SUPABASE_DB_URL)
 
 # Interpret the config file for Python logging.
 if config.config_file_name is not None:

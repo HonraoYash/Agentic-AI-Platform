@@ -1,27 +1,39 @@
 import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Loader2 } from 'lucide-react';
 import Sidebar from './components/Sidebar';
 import ConversationsPanel from './components/ConversationsPanel';
 import ChatInterface from './components/ChatInterface';
 import CreateAgent from './components/CreateAgent';
 import CreateTool from './components/CreateTool';
 import RecipeBuilder from './components/RecipeBuilder';
+import PlatformAdminPage from './pages/PlatformAdminPage';
+import { useAuth } from './context/AuthContext';
 import { agentsAPI } from './services/api';
 import { conversationStorage } from './services/conversationStorage';
 import type { TabId, Agent, Conversation } from './types';
 
 function App() {
+  const { user, loading: authLoading, signOut, profile, isPlatformAdmin } = useAuth();
+  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<TabId>('chat');
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [currentConversationId, setCurrentConversationId] = useState<string | null>(null);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [loading, setLoading] = useState(true);
 
+  // Redirect to /auth if not logged in
   useEffect(() => {
+    if (!authLoading && !user) navigate('/auth', { replace: true });
+  }, [user, authLoading, navigate]);
+
+  useEffect(() => {
+    if (!user) return;
     void loadAgents();
     void loadConversations();
     const interval = setInterval(() => { void loadAgents(); }, 30000);
     return () => clearInterval(interval);
-  }, []);
+  }, [user]);
 
   const loadAgents = async () => {
     try {
@@ -131,14 +143,34 @@ function App() {
         return <CreateTool />;
       case 'recipe':
         return <RecipeBuilder />;
+      case 'admin':
+        return <PlatformAdminPage />;
       default:
         return null;
     }
   };
 
+  // Show spinner while checking auth session
+  if (authLoading) {
+    return (
+      <div className="h-screen bg-gray-900 flex items-center justify-center">
+        <Loader2 size={32} className="text-indigo-500 animate-spin" />
+      </div>
+    );
+  }
+
+  if (!user) return null; // redirect handled by useEffect above
+
   return (
     <div className="flex h-screen bg-gray-900 text-white">
-      <Sidebar activeTab={activeTab} onTabChange={setActiveTab} />
+      <Sidebar
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        onSignOut={() => { void signOut(); }}
+        userEmail={profile?.email ?? user.email ?? ''}
+        userDisplayName={profile?.displayName ?? null}
+        isPlatformAdmin={isPlatformAdmin}
+      />
       {renderContent()}
     </div>
   );

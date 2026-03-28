@@ -30,3 +30,10 @@ PyMuPDF==1.24.14
 
 # SerpAPI (for Google Trends built-in tool)
 google-search-results==2.4.2
+
+# Email sending (invitations, notifications)
+resend==2.5.0
+
+# JWT decode for Supabase auth verification in FastAPI
+PyJWT==2.10.1
+cryptography==43.0.3

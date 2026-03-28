@@ -1,11 +1,11 @@
 """Primary database connection and session management.
 
-DATABASE_URL should point to Supabase PostgreSQL.  Set it in backend/.env:
+Uses SUPABASE_DB_URL as the single source of truth for all SQLAlchemy
+connections.  Set it in backend/.env:
 
-    DATABASE_URL=postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:6543/postgres
+    SUPABASE_DB_URL=postgresql://postgres.[ref]:[password]@aws-N-[region].pooler.supabase.com:6543/postgres
 
-The engine is intentionally kept synchronous (psycopg2) to match the existing
-API routes.  echo is disabled — use a proper logging level in production.
+The engine is synchronous (psycopg2) to match existing API routes.
 """
 import logging
 from sqlalchemy import create_engine, text
@@ -15,15 +15,12 @@ from .config import settings
 
 logger = logging.getLogger(__name__)
 
-_is_sqlite = "sqlite" in (settings.DATABASE_URL or "")
-
 engine = create_engine(
-    settings.DATABASE_URL,
-    connect_args={"check_same_thread": False} if _is_sqlite else {},
+    settings.SUPABASE_DB_URL,
     pool_pre_ping=True,
-    pool_size=5 if not _is_sqlite else 1,
-    max_overflow=10 if not _is_sqlite else 0,
-    pool_recycle=1800 if not _is_sqlite else -1,
+    pool_size=5,
+    max_overflow=10,
+    pool_recycle=1800,
     echo=False,
 )
 

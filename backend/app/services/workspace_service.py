@@ -545,7 +545,7 @@ class WsRunLogService:
             node_type=node_type,
             level=level,
             message=message,
-            metadata=metadata or {},
+            extra_metadata=metadata or {},
         )
         db.add(log)
         db.commit()

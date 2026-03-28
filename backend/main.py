@@ -8,6 +8,7 @@ from app.core.database import engine, Base, get_db
 from app.core.supabase_db import supabase_engine, SupabaseBase, is_supabase_ready
 from app.api import agents, tools, chat, models, assets, recipes
 from app.api.conversations import router as conversations_router
+from app.api.invitations import router as invitations_router
 from app.api.websocket import websocket_endpoint
 
 # Import all models so SQLAlchemy metadata is populated before create_all
@@ -19,11 +20,21 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Database table initialisation
 # ---------------------------------------------------------------------------
-# Agents + Tools live in the main engine (DATABASE_URL → Supabase).
-# All workspace-scoped tables (recipes, recipe_runs, datasets, conversations…)
-# were created via sql/supabase_full_schema.sql — we do NOT call create_all
-# for SupabaseBase to avoid conflicting with the carefully designed SQL schema.
-Base.metadata.create_all(bind=engine)
+# Creates Agent, Tool, Recipe (recipe_configs), RecipeRun (recipe_run_jobs)
+# tables via SUPABASE_DB_URL on first startup.
+# Workspace-scoped tables (uuid-pk recipes, datasets, conversations…) are
+# managed exclusively via the SQL migration files in backend/sql/.
+try:
+    Base.metadata.create_all(bind=engine)
+    logger.info("Database tables verified / created successfully.")
+except Exception as _db_init_err:
+    logger.error(
+        "Could not initialise database tables: %s\n"
+        "  ► Check that DATABASE_URL in backend/.env contains your actual\n"
+        "    Supabase database password (replace YOUR_PASSWORD).\n"
+        "  ► The server will still start but DB-dependent routes will fail.",
+        _db_init_err,
+    )
 
 # ---------------------------------------------------------------------------
 # FastAPI app
@@ -34,15 +45,12 @@ app = FastAPI(
     description="Agentic AI Platform — No-code agent builder",
 )
 
-# CORS
+# CORS — regex covers any localhost port so the dev server port shift never breaks things.
+# In production, replace allow_origin_regex with your actual domain in allow_origins.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://localhost:3000",
-        "http://127.0.0.1:5173",
-        "http://127.0.0.1:3000",
-    ],
+    allow_origins=[],                                        # explicit list (empty — regex handles dev)
+    allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -59,6 +67,7 @@ app.include_router(models.router,        prefix=settings.API_V1_PREFIX)
 app.include_router(assets.router,        prefix=settings.API_V1_PREFIX)
 app.include_router(recipes.router,       prefix=settings.API_V1_PREFIX)
 app.include_router(conversations_router, prefix=settings.API_V1_PREFIX)
+app.include_router(invitations_router,  prefix=settings.API_V1_PREFIX)
 
 
 # ---------------------------------------------------------------------------

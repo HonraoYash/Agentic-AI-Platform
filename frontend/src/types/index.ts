@@ -59,7 +59,7 @@ export interface ChatResponse {
   trace?: ChatTraceStep[];
 }
 
-export type TabId = 'chat' | 'agent' | 'tool' | 'recipe';
+export type TabId = 'chat' | 'agent' | 'tool' | 'recipe' | 'admin';
 
 export type RecipeType = 'knowledge_base';
 

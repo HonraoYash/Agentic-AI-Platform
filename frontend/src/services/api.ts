@@ -12,6 +12,17 @@ const api = axios.create({
   },
 });
 
+// Inject Supabase JWT on every request so the backend can verify the caller
+import { supabase } from '../lib/supabase';
+
+api.interceptors.request.use(async (config) => {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (session?.access_token) {
+    config.headers.Authorization = `Bearer ${session.access_token}`;
+  }
+  return config;
+});
+
 // Agents API
 export const agentsAPI = {
   getAll: (): Promise<AxiosResponse<Agent[]>> => api.get('/agents/'),

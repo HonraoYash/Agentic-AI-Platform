@@ -254,7 +254,7 @@ class WsRecipeRunLog(SupabaseBase):
     node_type       = Column(Text, nullable=True)    # data_source | dataset | data_processing | knowledge_base
     level           = Column(Text, nullable=False, default="info")   # info | warning | error
     message         = Column(Text, nullable=False)
-    metadata        = Column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
+    extra_metadata  = Column("metadata", JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     created_at      = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     run         = relationship("WsRecipeRun",    back_populates="logs")
