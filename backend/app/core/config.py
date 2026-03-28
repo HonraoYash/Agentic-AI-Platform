@@ -45,6 +45,12 @@ class Settings(BaseSettings):
     SUPABASE_TABLE_METADATA_DATA: str = "recipe_metadata_data"
 
     # Google Drive / Docs ingestion
+    # Option A (recommended): path to a Google Service Account JSON key file.
+    #   The service account must be granted "Viewer" access to each Drive folder.
+    #   Create one at: GCP Console → IAM → Service Accounts → Create Key (JSON)
+    GOOGLE_SERVICE_ACCOUNT_FILE: Optional[str] = None
+    # Option B (fallback): a simple API key (works only for files published
+    #   publicly on the web; does NOT work for "Anyone with link" shared folders)
     GOOGLE_DRIVE_API_KEY: Optional[str] = None
 
     # Qdrant
@@ -64,7 +70,8 @@ class Settings(BaseSettings):
     # Format (Session Pooler — use this):
     #   postgresql://postgres.[ref]:[password]@aws-N-[region].pooler.supabase.com:6543/postgres
     # NOTE: Encode special chars in the password, e.g. '@' → '%40'.
-    SUPABASE_DB_URL: str = "postgresql://postgres.kqnckakldilgjhldzxio:Lienel%404858@aws-1-us-east-2.pooler.supabase.com:6543/postgres"
+    # Set this in backend/.env — never hard-code credentials here.
+    SUPABASE_DB_URL: str = ""
     
     class Config:
         env_file = ".env"

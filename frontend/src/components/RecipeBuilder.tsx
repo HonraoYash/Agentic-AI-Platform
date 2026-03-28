@@ -90,10 +90,49 @@ interface ModalProps {
   onSave: (nodeId: string, cfg: Record<string, unknown>) => void;
 }
 
+type TestStatus =
+  | { state: 'idle' }
+  | { state: 'loading' }
+  | { state: 'success'; fileCount: number; cappedCount: number; preview: string[]; authMethod?: string }
+  | { state: 'error'; message: string };
+
+const SOURCE_TYPES = [
+  { id: 'google_drive', label: 'Google Drive', available: true },
+  { id: 'aws_s3',       label: 'AWS S3',        available: false },
+  { id: 'gcp_storage',  label: 'Google Cloud Storage', available: false },
+  { id: 'dropbox',      label: 'Dropbox',       available: false },
+  { id: 'onedrive',     label: 'OneDrive',      available: false },
+];
+
 const ConfigModal: React.FC<ModalProps> = ({ node, onClose, onSave }) => {
   const m = TILE_META[node.tile_type as TTile];
   const [cfg, setCfg] = useState<Record<string, unknown>>({ ...node.config });
   const set = (k: string, v: unknown) => setCfg((p) => ({ ...p, [k]: v }));
+
+  // Data Source — test connection state
+  const [testStatus, setTestStatus] = useState<TestStatus>({ state: 'idle' });
+
+  const runTestConnection = async () => {
+    const url   = String(cfg.drive_folder_link ?? '').trim();
+    const maxDocs = cfg.max_documents ? Number(cfg.max_documents) : undefined;
+    if (!url) { setTestStatus({ state: 'error', message: 'Please enter a Drive folder URL first.' }); return; }
+    setTestStatus({ state: 'loading' });
+    try {
+      const res = await fetch('/api/v1/recipes/test-datasource', {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({ source_type: 'google_drive', drive_url: url, max_documents: maxDocs }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setTestStatus({ state: 'success', fileCount: data.file_count, cappedCount: data.capped_count, preview: data.preview ?? [], authMethod: data.auth_method });
+      } else {
+        setTestStatus({ state: 'error', message: data.error ?? 'Unknown error from server.' });
+      }
+    } catch (err) {
+      setTestStatus({ state: 'error', message: `Network error: ${String(err)}` });
+    }
+  };
 
   const Field = ({ label, k, ph, type = 'text', hint }: { label: string; k: string; ph?: string; type?: string; hint?: string }) => (
     <div>
@@ -183,12 +222,193 @@ const ConfigModal: React.FC<ModalProps> = ({ node, onClose, onSave }) => {
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-3">
           {node.tile_type === 'data_source' && (
-            <Field
-              label="Google Drive Folder URL"
-              k="drive_folder_link"
-              ph="https://drive.google.com/drive/folders/..."
-              hint='Set the folder to "Anyone with link can view". Supports .pdf, .doc, .docx, .xlsx, .xls, and Google Sheets.'
-            />
+            <div className="space-y-4">
+              {/* ── Source Type ─────────────────────────────────────────────── */}
+              <div>
+                <label className="block text-xs font-medium text-gray-400 mb-1.5">Source Type</label>
+                <div className="grid grid-cols-1 gap-2">
+                  {SOURCE_TYPES.map((src) => {
+                    const active = String(cfg.source_type ?? 'google_drive') === src.id;
+                    return (
+                      <button
+                        key={src.id}
+                        disabled={!src.available}
+                        onClick={() => { if (src.available) { set('source_type', src.id); setTestStatus({ state: 'idle' }); } }}
+                        className={[
+                          'flex items-center gap-3 px-3.5 py-2.5 rounded-xl border text-sm transition text-left',
+                          active
+                            ? 'border-indigo-600/70 bg-indigo-900/25 text-gray-100'
+                            : src.available
+                              ? 'border-gray-700 bg-gray-800/50 text-gray-300 hover:border-gray-600'
+                              : 'border-gray-800 bg-gray-900/30 text-gray-600 cursor-not-allowed opacity-60',
+                        ].join(' ')}
+                      >
+                        <span className={`w-2 h-2 rounded-full flex-shrink-0 ${active ? 'bg-indigo-500' : src.available ? 'bg-gray-600' : 'bg-gray-700'}`} />
+                        <span className="flex-1 font-medium">{src.label}</span>
+                        {!src.available && (
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-600 border border-gray-700 rounded px-1.5 py-0.5">
+                            Soon
+                          </span>
+                        )}
+                        {active && src.available && (
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-400">Selected</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* ── Google Drive fields (shown when source_type = google_drive) ─ */}
+              {String(cfg.source_type ?? 'google_drive') === 'google_drive' && (
+                <>
+                  {/* Folder URL */}
+                  <div>
+                    <label className="block text-xs font-medium text-gray-400 mb-1.5">Google Drive Folder URL</label>
+                    <input
+                      type="text"
+                      value={String(cfg.drive_folder_link ?? '')}
+                      onChange={(e) => { set('drive_folder_link', e.target.value); setTestStatus({ state: 'idle' }); }}
+                      placeholder="https://drive.google.com/drive/folders/..."
+                      className="w-full bg-gray-800/80 border border-gray-700 rounded-lg px-3 py-2 text-sm text-gray-100 focus:outline-none focus:ring-1 focus:ring-indigo-500 placeholder-gray-600 transition"
+                    />
+                    <p className="text-xs text-gray-500 mt-1">
+                      Set sharing to "Anyone with the link can view". Supported: .pdf, .doc, .docx, .xlsx, .xls, Google Sheets &amp; Docs.
+                    </p>
+                  </div>
+
+                  {/* Max Documents */}
+                  <div>
+                    <label className="block text-xs font-medium text-gray-400 mb-1.5">Max Documents</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={String(cfg.max_documents ?? '')}
+                      onChange={(e) => { set('max_documents', e.target.value === '' ? undefined : parseInt(e.target.value, 10)); }}
+                      placeholder="Leave blank for all documents"
+                      className="w-full bg-gray-800/80 border border-gray-700 rounded-lg px-3 py-2 text-sm text-gray-100 focus:outline-none focus:ring-1 focus:ring-indigo-500 placeholder-gray-600 transition"
+                    />
+                    <p className="text-xs text-gray-500 mt-1">
+                      Limit ingestion to the first N documents (e.g. 5 for a quick test run).
+                    </p>
+                  </div>
+
+                  {/* Test Connection */}
+                  <div className="border-t border-gray-800 pt-3">
+                    <div className="flex items-center gap-3">
+                      <button
+                        onClick={runTestConnection}
+                        disabled={testStatus.state === 'loading'}
+                        className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-gray-800 border border-gray-700 text-gray-200 hover:bg-gray-700 hover:border-gray-600 transition disabled:opacity-50 disabled:cursor-wait"
+                      >
+                        {testStatus.state === 'loading' ? (
+                          <>
+                            <svg className="animate-spin w-3.5 h-3.5 text-indigo-400" viewBox="0 0 24 24" fill="none">
+                              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
+                              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
+                            </svg>
+                            Testing…
+                          </>
+                        ) : (
+                          <>
+                            <svg className="w-3.5 h-3.5 text-indigo-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                              <path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/>
+                            </svg>
+                            Test Connection
+                          </>
+                        )}
+                      </button>
+                      <p className="text-xs text-gray-500">Verifies access and counts supported files.</p>
+                    </div>
+
+                    {/* Success result */}
+                    {testStatus.state === 'success' && (() => {
+                      const isApiKey   = testStatus.authMethod === 'api_key';
+                      const zeroApiKey = isApiKey && testStatus.fileCount === 0;
+                      return (
+                        <div className={`mt-3 rounded-xl border px-4 py-3 space-y-2 ${zeroApiKey ? 'border-amber-700/50 bg-amber-900/15' : 'border-emerald-700/50 bg-emerald-900/20'}`}>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            {zeroApiKey ? (
+                              <svg className="w-4 h-4 text-amber-400 flex-shrink-0" viewBox="0 0 20 20" fill="currentColor">
+                                <path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd"/>
+                              </svg>
+                            ) : (
+                              <svg className="w-4 h-4 text-emerald-400 flex-shrink-0" viewBox="0 0 20 20" fill="currentColor">
+                                <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414L8.414 15l-4.121-4.121a1 1 0 011.414-1.415L8.414 12.17l7.879-7.878a1 1 0 011.414 0z" clipRule="evenodd"/>
+                              </svg>
+                            )}
+                            <span className={`text-sm font-semibold ${zeroApiKey ? 'text-amber-300' : 'text-emerald-300'}`}>
+                              {zeroApiKey ? 'Connected — but 0 files visible' : 'Connection successful'}
+                            </span>
+                            {/* Auth method badge */}
+                            <span className={`ml-auto text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${
+                              isApiKey
+                                ? 'border-gray-600 text-gray-500'
+                                : 'border-indigo-700/60 text-indigo-400 bg-indigo-900/30'
+                            }`}>
+                              {isApiKey ? 'API Key' : 'Service Account'}
+                            </span>
+                          </div>
+
+                          {zeroApiKey ? (
+                            <div className="space-y-1.5">
+                              <p className="text-xs text-amber-400/90 leading-relaxed">
+                                The folder is reachable, but the Google Drive API returns no files when using only an API key for
+                                <strong> "Anyone with link"</strong> shared folders.
+                              </p>
+                              <p className="text-xs text-amber-400/70 leading-relaxed">
+                                To list and read files you need a <strong>Service Account</strong>:
+                              </p>
+                              <ol className="text-xs text-gray-400 space-y-0.5 list-decimal list-inside">
+                                <li>GCP Console → IAM → Service Accounts → Create → Add Key (JSON)</li>
+                                <li>Save the JSON file to <code className="text-indigo-400">backend/credentials/google-sa.json</code></li>
+                                <li>Add <code className="text-indigo-400">GOOGLE_SERVICE_ACCOUNT_FILE=credentials/google-sa.json</code> to <code className="text-indigo-400">backend/.env</code></li>
+                                <li>Share the Drive folder with the service account email (Viewer)</li>
+                                <li>Restart the backend and test again</li>
+                              </ol>
+                            </div>
+                          ) : (
+                            <>
+                              <p className="text-xs text-emerald-400/80">
+                                {testStatus.fileCount} supported document{testStatus.fileCount !== 1 ? 's' : ''} found
+                                {cfg.max_documents && testStatus.cappedCount < testStatus.fileCount
+                                  ? ` — capped to ${testStatus.cappedCount} by Max Documents setting`
+                                  : ''}.
+                              </p>
+                              {testStatus.preview.length > 0 && (
+                                <ul className="space-y-0.5">
+                                  {testStatus.preview.map((name, i) => (
+                                    <li key={i} className="text-xs text-gray-400 flex items-center gap-1.5">
+                                      <span className="w-1 h-1 rounded-full bg-gray-600 flex-shrink-0" />
+                                      {name}
+                                    </li>
+                                  ))}
+                                  {testStatus.fileCount > testStatus.preview.length && (
+                                    <li className="text-xs text-gray-500 italic">
+                                      +{testStatus.fileCount - testStatus.preview.length} more…
+                                    </li>
+                                  )}
+                                </ul>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    {/* Error result */}
+                    {testStatus.state === 'error' && (
+                      <div className="mt-3 rounded-xl border border-red-700/50 bg-red-900/20 px-4 py-3 flex gap-2.5">
+                        <svg className="w-4 h-4 text-red-400 flex-shrink-0 mt-0.5" viewBox="0 0 20 20" fill="currentColor">
+                          <path fillRule="evenodd" d="M18 10A8 8 0 11 2 10a8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd"/>
+                        </svg>
+                        <p className="text-xs text-red-300 leading-relaxed">{testStatus.message}</p>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
           )}
 
           {node.tile_type === 'dataset' && (<>
