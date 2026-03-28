@@ -10,7 +10,7 @@
  *   • Click an edge       → delete it
  *   • ✕ on tile           → delete tile + its edges
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Plus, Play, Save, Database, Cloud, Cpu, BookOpen, X, Hash,
 } from 'lucide-react';
@@ -450,8 +450,45 @@ const RecipeBuilder: React.FC = () => {
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
-  // ── Mouse handlers ────────────────────────────────────────────────────────
-  /** Background mousedown → start pan (tiles stop propagation before this fires) */
+  // ── Document-level drag/pan handlers ─────────────────────────────────────
+  // Using document listeners instead of React onMouseMove so the mouse can
+  // never "escape" the viewport mid-drag (the #1 cause of broken drag UX).
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      const d = dragRef.current;
+      if (!d) return;
+
+      if (d.kind === 'pan') {
+        const newPan = { x: d.spx + e.clientX - d.sx, y: d.spy + e.clientY - d.sy };
+        panRef.current = newPan;          // keep ref in sync immediately
+        setPan(newPan);
+      } else if (d.kind === 'node') {
+        if (!viewRef.current) return;
+        const r   = viewRef.current.getBoundingClientRect();
+        const cx  = (e.clientX - r.left - panRef.current.x) / zoomRef.current;
+        const cy  = (e.clientY - r.top  - panRef.current.y) / zoomRef.current;
+        wasDrag.current = true;
+        setNodes((p) =>
+          p.map((n) =>
+            n.id === d.nodeId
+              ? { ...n, x: Math.max(0, cx - d.ox), y: Math.max(0, cy - d.oy) }
+              : n
+          )
+        );
+      }
+    };
+
+    const onUp = () => { dragRef.current = null; };
+
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup',  onUp);
+    return () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup',  onUp);
+    };
+  }, []); // empty deps — everything reads from stable refs
+
+  /** Background mousedown → start pan */
   const handleViewportDown = (e: React.MouseEvent) => {
     if (connectFrom) { setConnectFrom(null); return; }
     dragRef.current = {
@@ -462,12 +499,14 @@ const RecipeBuilder: React.FC = () => {
     e.preventDefault();
   };
 
+  /** Tile mousedown → start node drag */
   const handleNodeDown = (e: React.MouseEvent, node: RecipeNode) => {
     e.stopPropagation();
     if (connectFrom) { setConnectFrom(null); return; }
     clickStart.current = { x: e.clientX, y: e.clientY };
     wasDrag.current    = false;
-    const r = viewRef.current!.getBoundingClientRect();
+    if (!viewRef.current) return;
+    const r = viewRef.current.getBoundingClientRect();
     dragRef.current = {
       kind: 'node', nodeId: node.id,
       ox: (e.clientX - r.left - panRef.current.x) / zoomRef.current - node.x,
@@ -476,6 +515,7 @@ const RecipeBuilder: React.FC = () => {
     e.preventDefault();
   };
 
+  /** Tile mouseup — open config modal if it was a click (not a drag) */
   const handleNodeUp = (e: React.MouseEvent, node: RecipeNode) => {
     if (!wasDrag.current && clickStart.current) {
       const dx = Math.abs(e.clientX - clickStart.current.x);
@@ -485,29 +525,16 @@ const RecipeBuilder: React.FC = () => {
     clickStart.current = null;
   };
 
-  const handleMouseMove = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    const d = dragRef.current;
-    if (!d) {
-      if (connectFrom) setConnectMouse(toCanvas(e.clientX, e.clientY));
-      return;
-    }
-    if (d.kind === 'pan') {
-      setPan({ x: d.spx + e.clientX - d.sx, y: d.spy + e.clientY - d.sy });
-    } else {
-      wasDrag.current = true;
-      const pos = toCanvas(e.clientX, e.clientY);
-      setNodes((p) =>
-        p.map((n) =>
-          n.id === d.nodeId
-            ? { ...n, x: Math.max(0, pos.x - d.ox), y: Math.max(0, pos.y - d.oy) }
-            : n
-        )
-      );
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connectFrom]);
-
-  const handleMouseUp = useCallback(() => { dragRef.current = null; }, []);
+  /** Viewport mousemove — only used for the connecting-preview line */
+  const handleViewportMouseMove = (e: React.MouseEvent) => {
+    if (!connectFrom || dragRef.current) return;
+    if (!viewRef.current) return;
+    const r  = viewRef.current.getBoundingClientRect();
+    setConnectMouse({
+      x: (e.clientX - r.left - panRef.current.x) / zoomRef.current,
+      y: (e.clientY - r.top  - panRef.current.y) / zoomRef.current,
+    });
+  };
 
   // ── Palette drag-drop ─────────────────────────────────────────────────────
   const onPaletteDragStart = (e: React.DragEvent, tileType: string, label: string) =>
@@ -669,9 +696,7 @@ const RecipeBuilder: React.FC = () => {
           ref={viewRef}
           className="relative flex-1 min-w-0 overflow-hidden"
           onMouseDown={handleViewportDown}
-          onMouseMove={handleMouseMove}
-          onMouseUp={handleMouseUp}
-          onMouseLeave={handleMouseUp}
+          onMouseMove={handleViewportMouseMove}
           onDragOver={(e) => e.preventDefault()}
           onDrop={onCanvasDrop}
           onKeyDown={(e) => { if (e.key === 'Escape') setConnectFrom(null); }}
