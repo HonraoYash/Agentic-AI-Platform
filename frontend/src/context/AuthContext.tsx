@@ -63,6 +63,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Track the latest user ID we started a fetch for — discard stale results
   const fetchForRef = useRef<string | null>(null);
+  // Once we've done a full profile load, never flash the loading spinner again
+  // (covers TOKEN_REFRESHED, USER_UPDATED, tab-refocus SIGNED_IN broadcast events, etc.)
+  const hasLoadedOnce = useRef(false);
 
   const fetchProfile = useCallback(async (user: User): Promise<void> => {
     const thisUserId = user.id;
@@ -157,6 +160,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     } finally {
       clearTimeout(safetyTimer);
+      // Mark loaded so future auth events (tab-refocus token refreshes, etc.)
+      // never trigger the loading spinner again
+      hasLoadedOnce.current = true;
     }
   }, []);
 
@@ -166,11 +172,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (_event, session) => {
         if (session?.user) {
-          // Keep user/session in sync; fetchProfile will set loading: false when done
-          setState((prev) => ({ ...prev, user: session.user, session, loading: true }));
-          void fetchProfile(session.user);
+          if (!hasLoadedOnce.current) {
+            // Very first load (or after sign-out) — show spinner and fetch full profile.
+            setState((prev) => ({ ...prev, user: session.user, session, loading: true }));
+            void fetchProfile(session.user);
+          } else {
+            // Already loaded once — silently update session/user without any loading flash.
+            // This covers TOKEN_REFRESHED, USER_UPDATED, cross-tab SIGNED_IN broadcasts,
+            // and any other Supabase event that fires when switching back to this tab.
+            setState((prev) => ({ ...prev, user: session.user, session }));
+          }
         } else {
-          // Signed out or no session found — immediately unblock
+          // Signed out — reset everything and allow the next sign-in to show the spinner.
+          hasLoadedOnce.current = false;
           fetchForRef.current = null;
           setState({
             user: null, session: null, profile: null,

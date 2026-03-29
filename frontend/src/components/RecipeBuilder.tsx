@@ -12,17 +12,20 @@
  */
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Plus, Play, Save, Database, Cloud, Cpu, BookOpen, X, Hash,
+  Plus, Play, Save, Database, Cloud, Cpu, BookOpen, Sparkles, X, Hash,
+  ChevronDown, AlertTriangle, CheckCircle2, Loader2, ClipboardList,
 } from 'lucide-react';
 import type { Recipe, RecipeEdge, RecipeNode, RecipeRun } from '../types';
 import { recipesAPI } from '../services/api';
 
 // ── Tile geometry ─────────────────────────────────────────────────────────────
-const TW = 164;   // tile width  (px, canvas coords)
-const TH = 78;    // tile height
-const PR = 7;     // port radius
+const TW  = 164;  // normal tile width
+const TH  = 78;   // normal tile height
+const TWs = 128;  // small (data_processing) tile width
+const THs = 44;   // small tile height
+const PR  = 7;    // port radius
 
-type TTile = 'data_source' | 'dataset' | 'data_processing' | 'knowledge_base';
+type TTile = 'data_source' | 'dataset' | 'data_processing' | 'metadata_extraction' | 'knowledge_base';
 
 // ── Per-tile visual config ────────────────────────────────────────────────────
 const TILE_META: Record<TTile, {
@@ -46,7 +49,12 @@ const TILE_META: Record<TTile, {
   data_processing: {
     label: 'Data Processing', Icon: Cpu,
     accent: '#fbbf24', bg: 'rgba(28,25,23,.94)', border: '#d97706',
-    sub: (c) => `Embeddings · ${c.embedding_provider || 'ollama'}`,
+    sub: (c) => c.ocr_mode === 'endpoint' ? 'Custom OCR' : 'PyMuPDF',
+  },
+  metadata_extraction: {
+    label: 'Metadata Extraction', Icon: Sparkles,
+    accent: '#22d3ee', bg: 'rgba(6,24,32,.94)', border: '#0e7490',
+    sub: (c) => c.metadata_model ? `${String(c.metadata_model).split('-')[0]} · Extract` : 'Configure extraction',
   },
   knowledge_base: {
     label: 'Knowledge Base', Icon: BookOpen,
@@ -55,28 +63,33 @@ const TILE_META: Record<TTile, {
   },
 };
 
+// data_processing is intentionally excluded — it auto-spawns when Dataset is connected to another tile
 const PALETTE: { tile_type: TTile; label: string }[] = [
-  { tile_type: 'data_source', label: 'Data Source' },
-  { tile_type: 'dataset', label: 'Dataset' },
-  { tile_type: 'data_processing', label: 'Data Processing' },
-  { tile_type: 'knowledge_base', label: 'Knowledge Base' },
+  { tile_type: 'data_source',         label: 'Data Source' },
+  { tile_type: 'dataset',             label: 'Dataset' },
+  { tile_type: 'metadata_extraction', label: 'Metadata Extraction' },
+  { tile_type: 'knowledge_base',      label: 'Knowledge Base' },
 ];
 
 // ── Default Knowledge-Base template ──────────────────────────────────────────
 const mkTemplate = (): { nodes: RecipeNode[]; edges: RecipeEdge[] } => {
-  const ids = [0, 1, 2, 3].map(() => `node_${crypto.randomUUID()}`);
-  const gap = TW + 90;
+  const ids = [0, 1, 2, 3, 4].map(() => `node_${crypto.randomUUID()}`);
+  const gap  = TW + 90;       // gap between normal tiles
+  const gapS = TWs + 60;      // smaller gap after the small DP tile
+  const dpY  = 180 + Math.round((TH - THs) / 2); // vertically centred with normal tiles
   return {
     nodes: [
-      { id: ids[0], tile_type: 'data_source',    label: 'Data Source',    x: 60, y: 180, config: { source_type: 'google_drive', drive_folder_link: '' } },
-      { id: ids[1], tile_type: 'dataset',         label: 'Dataset',        x: 60 + gap,     y: 180, config: { dataset_name: '', ocr_mode: 'pymupdf', ocr_endpoint: '', metadata_model: 'gemini-2.5-flash', metadata_schema_json: '{\n  "fields": []\n}' } },
-      { id: ids[2], tile_type: 'data_processing', label: 'Data Processing',x: 60 + gap * 2, y: 180, config: { embedding_provider: 'ollama', embedding_model: '', persist_in_supabase: true } },
-      { id: ids[3], tile_type: 'knowledge_base',  label: 'Knowledge Base', x: 60 + gap * 3, y: 180, config: { vector_db_endpoint: '', vector_db_api_key: '', index_name: '' } },
+      { id: ids[0], tile_type: 'data_source',         label: 'Data Source',         x: 60,                        y: 180,  config: { source_type: 'google_drive', drive_folder_link: '' } },
+      { id: ids[1], tile_type: 'dataset',              label: 'Dataset',             x: 60 + gap,                  y: 180,  config: { dataset_name: '' } },
+      { id: ids[2], tile_type: 'data_processing',      label: 'Data Processing',     x: 60 + gap * 2,              y: dpY,  config: { ocr_mode: 'pymupdf', ocr_endpoint: '', enable_chunking: false, chunk_size: 2000 } },
+      { id: ids[3], tile_type: 'metadata_extraction',  label: 'Metadata Extraction', x: 60 + gap * 2 + gapS,       y: 180,  config: { metadata_model: 'gemini-2.5-flash', metadata_schema_json: '', metadata_system_prompt: '' } },
+      { id: ids[4], tile_type: 'knowledge_base',       label: 'Knowledge Base',      x: 60 + gap * 3 + gapS,       y: 180,  config: { vector_db_endpoint: '', vector_db_api_key: '', index_name: '', embedding_provider: 'ollama', embedding_model: '' } },
     ],
     edges: [
       { id: `edge_${crypto.randomUUID()}`, source: ids[0], target: ids[1] },
       { id: `edge_${crypto.randomUUID()}`, source: ids[1], target: ids[2] },
       { id: `edge_${crypto.randomUUID()}`, source: ids[2], target: ids[3] },
+      { id: `edge_${crypto.randomUUID()}`, source: ids[3], target: ids[4] },
     ],
   };
 };
@@ -111,6 +124,35 @@ const ConfigModal: React.FC<ModalProps> = ({ node, onClose, onSave }) => {
 
   // Data Source — test connection state
   const [testStatus, setTestStatus] = useState<TestStatus>({ state: 'idle' });
+
+  // Data Processing — JSON schema file upload
+  const jsonFileRef = useRef<HTMLInputElement>(null);
+  const [jsonParseError, setJsonParseError] = useState<string | null>(null);
+
+  const handleJsonFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const text = ev.target?.result as string;
+      try {
+        const parsed = JSON.parse(text);
+        set('metadata_schema_json', JSON.stringify(parsed, null, 2));
+        setJsonParseError(null);
+      } catch {
+        setJsonParseError('Invalid JSON file — could not parse it.');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';   // allow re-uploading the same file
+  };
+
+  const validateSchemaJson = (value: string) => {
+    set('metadata_schema_json', value);
+    if (!value.trim()) { setJsonParseError(null); return; }
+    try { JSON.parse(value); setJsonParseError(null); }
+    catch { setJsonParseError('Invalid JSON syntax.'); }
+  };
 
   const runTestConnection = async () => {
     const url   = String(cfg.drive_folder_link ?? '').trim();
@@ -177,19 +219,6 @@ const ConfigModal: React.FC<ModalProps> = ({ node, onClose, onSave }) => {
     </div>
   );
 
-  const TA = ({ label, k, ph, hint }: { label: string; k: string; ph?: string; hint?: string }) => (
-    <div>
-      <label className="block text-xs font-medium text-gray-400 mb-1.5">{label}</label>
-      <textarea
-        value={String(cfg[k] ?? '')}
-        onChange={(e) => set(k, e.target.value)}
-        placeholder={ph}
-        rows={4}
-        className="w-full bg-gray-800/80 border border-gray-700 rounded-lg px-3 py-2 text-sm text-gray-100 focus:outline-none focus:ring-1 focus:ring-indigo-500 placeholder-gray-600 font-mono resize-none"
-      />
-      {hint && <p className="text-xs text-gray-500 mt-1">{hint}</p>}
-    </div>
-  );
 
   const Section = ({ title, children }: { title: string; children: React.ReactNode }) => (
     <div className="border-t border-gray-800 pt-4 mt-2 space-y-3">
@@ -411,57 +440,123 @@ const ConfigModal: React.FC<ModalProps> = ({ node, onClose, onSave }) => {
             </div>
           )}
 
-          {node.tile_type === 'dataset' && (<>
-            <Field label="Dataset Name" k="dataset_name" ph="my-knowledge-base" hint="Displayed on the tile after saving." />
+          {node.tile_type === 'dataset' && (
+            <Field
+              label="Dataset Name" k="dataset_name" ph="my-knowledge-base"
+              hint="A unique name for this document collection. Shown on the tile after saving."
+            />
+          )}
+
+          {node.tile_type === 'data_processing' && (<>
+            {/* ── OCR / Text Extraction ──────────────────────────────────── */}
             <Section title="OCR / Text Extraction">
               <Sel
-                label="OCR Mode" k="ocr_mode"
-                opts={[{ v: 'pymupdf', l: 'PyMuPDF (fast, open-source)' }, { v: 'endpoint', l: 'Custom OCR Endpoint' }]}
+                label="OCR Engine" k="ocr_mode"
+                opts={[
+                  { v: 'pymupdf',  l: 'PyMuPDF (fast, open-source, no API needed)' },
+                  { v: 'endpoint', l: 'Custom OCR Endpoint' },
+                ]}
               />
               {String(cfg.ocr_mode ?? 'pymupdf') === 'endpoint' && (
                 <Field label="OCR Endpoint URL" k="ocr_endpoint" ph="https://api.ocr-service.com/extract" />
               )}
             </Section>
-            <Section title="Metadata Extraction (LLM)">
+
+            {/* ── Chunking ───────────────────────────────────────────────── */}
+            <Section title="Chunking">
+              <Toggle
+                label="Split large documents into chunks"
+                k="enable_chunking"
+                hint="Recommended when OCR text exceeds ~4 000 characters."
+              />
+              {!!cfg.enable_chunking && (
+                <Field
+                  label="Chunk size (characters)" k="chunk_size" type="number" ph="2000"
+                  hint="Overlap between chunks is 10 % of chunk size."
+                />
+              )}
+            </Section>
+          </>)}
+
+          {/* ── Metadata Extraction tile ─────────────────────────────────── */}
+          {node.tile_type === 'metadata_extraction' && (<>
+            <Section title="LLM Model">
               <Sel
-                label="LLM Model" k="metadata_model"
+                label="Model" k="metadata_model"
                 opts={[
                   { v: 'gemini-2.5-flash', l: 'Gemini 2.5 Flash (Google)' },
                   { v: 'gemini-2.0-pro',   l: 'Gemini 2.0 Pro (Google)' },
                   { v: 'gpt-4o',           l: 'GPT-4o (OpenAI)' },
                   { v: 'claude-3-5-sonnet',l: 'Claude 3.5 Sonnet (Anthropic)' },
                 ]}
-                hint="Extracts structured metadata from each document."
-              />
-              <TA
-                label="Metadata Schema (JSON)" k="metadata_schema_json"
-                ph={'{\n  "fields": [\n    { "name": "title", "type": "string" }\n  ]\n}'}
-                hint="Leave empty to let the model auto-detect entities."
+                hint="The LLM that reads OCR text and extracts structured metadata per document."
               />
             </Section>
-          </>)}
 
-          {node.tile_type === 'data_processing' && (<>
-            <Sel
-              label="Embedding Provider" k="embedding_provider"
-              opts={[
-                { v: 'ollama',  l: 'Ollama (local)' },
-                { v: 'google',  l: 'Google Cloud (Vertex AI)' },
-                { v: 'aws',     l: 'AWS Bedrock' },
-                { v: 'openai',  l: 'OpenAI' },
-              ]}
-            />
-            <Field
-              label="Embedding Model" k="embedding_model"
-              ph="e.g. mxbai-embed-large, text-embedding-004"
-              hint="Leave blank to use the provider default."
-            />
-            <Section title="Storage">
-              <Toggle label="Store chunks in Supabase" k="persist_in_supabase" hint="Saves each chunk + embedding for auditing." />
+            <Section title="System Prompt">
+              <div>
+                <textarea
+                  value={String(cfg.metadata_system_prompt ?? '')}
+                  onChange={(e) => set('metadata_system_prompt', e.target.value)}
+                  placeholder={`You are a precise document analyst. Extract the fields defined in the schema below.\n- "title": the document's full heading or title\n- "date": publication date in YYYY-MM-DD format\n- Return ONLY valid JSON — no markdown, no prose.`}
+                  rows={5}
+                  className="w-full bg-gray-800/80 border border-gray-700 rounded-lg px-3 py-2 text-sm text-gray-100 focus:outline-none focus:ring-1 focus:ring-indigo-500 placeholder-gray-600 font-mono resize-y leading-relaxed"
+                />
+                <p className="text-xs text-gray-500 mt-1">
+                  Tell the LLM what each JSON key means, where to find it in the document, and any formatting rules. This is sent as the system message before each document.
+                </p>
+              </div>
+            </Section>
+
+            <Section title="Metadata Schema (JSON)">
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-medium text-gray-400">Schema definition</label>
+                  <button
+                    type="button"
+                    onClick={() => jsonFileRef.current?.click()}
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-gray-800 border border-gray-700 text-gray-300 hover:bg-gray-700 hover:border-gray-600 transition"
+                  >
+                    <svg className="w-3 h-3" viewBox="0 0 20 20" fill="currentColor">
+                      <path fillRule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zM6.293 6.707a1 1 0 010-1.414l3-3a1 1 0 011.414 0l3 3a1 1 0 01-1.414 1.414L11 5.414V13a1 1 0 11-2 0V5.414L7.707 6.707a1 1 0 01-1.414 0z" clipRule="evenodd"/>
+                    </svg>
+                    Upload .json
+                  </button>
+                  <input
+                    ref={jsonFileRef}
+                    type="file"
+                    accept=".json,application/json"
+                    className="hidden"
+                    onChange={handleJsonFileUpload}
+                  />
+                </div>
+                <textarea
+                  value={String(cfg.metadata_schema_json ?? '')}
+                  onChange={(e) => validateSchemaJson(e.target.value)}
+                  placeholder={'{\n  "fields": [\n    { "name": "title",  "type": "string" },\n    { "name": "date",   "type": "string" },\n    { "name": "author", "type": "string" }\n  ]\n}'}
+                  rows={7}
+                  className={`w-full bg-gray-800/80 border rounded-lg px-3 py-2 text-sm text-gray-100 focus:outline-none focus:ring-1 placeholder-gray-600 font-mono resize-y leading-relaxed transition ${
+                    jsonParseError ? 'border-red-600 focus:ring-red-500' : 'border-gray-700 focus:ring-indigo-500'
+                  }`}
+                />
+                {jsonParseError ? (
+                  <p className="text-xs text-red-400 mt-1 flex items-center gap-1">
+                    <svg className="w-3 h-3 flex-shrink-0" viewBox="0 0 20 20" fill="currentColor">
+                      <path fillRule="evenodd" d="M18 10A8 8 0 11 2 10a8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd"/>
+                    </svg>
+                    {jsonParseError}
+                  </p>
+                ) : (
+                  <p className="text-xs text-gray-500 mt-1">
+                    Define the fields you want extracted. Leave empty to let the model auto-detect entities. You can also upload a <code className="text-indigo-400">.json</code> file.
+                  </p>
+                )}
+              </div>
             </Section>
           </>)}
 
           {node.tile_type === 'knowledge_base' && (<>
+            <Section title="Vector Database">
             <Field
               label="Vector DB Endpoint" k="vector_db_endpoint"
               ph="https://xxxx-xxxx.aws.cloud.qdrant.io"
@@ -477,6 +572,25 @@ const ConfigModal: React.FC<ModalProps> = ({ node, onClose, onSave }) => {
               ph="my-knowledge-base-v1"
               hint='This name will be selectable in the "Create Tool" tab when adding a Knowledge Base.'
             />
+            </Section>
+
+            <Section title="Embeddings">
+              <Sel
+                label="Embedding Provider" k="embedding_provider"
+                opts={[
+                  { v: 'ollama',  l: 'Ollama (local)' },
+                  { v: 'google',  l: 'Google Cloud (Vertex AI)' },
+                  { v: 'aws',     l: 'AWS Bedrock' },
+                  { v: 'openai',  l: 'OpenAI' },
+                ]}
+              />
+              <Field
+                label="Embedding Model" k="embedding_model"
+                ph="e.g. mxbai-embed-large, text-embedding-004"
+                hint="Leave blank to use the provider default."
+              />
+              <Toggle label="Store chunks in Supabase" k="persist_in_supabase" hint="Saves each chunk + embedding metadata for auditing." />
+            </Section>
           </>)}
         </div>
 
@@ -513,6 +627,9 @@ const RecipeBuilder: React.FC = () => {
   const [runs, setRuns]                 = useState<RecipeRun[]>([]);
   const [msg, setMsg]                   = useState('');
   const [running, setRunning]           = useState(false);
+  const [runSidebarOpen, setRunSidebarOpen]   = useState(false);
+  const [expandedRunId, setExpandedRunId]     = useState<string | null>(null);
+  const [validIssues, setValidIssues]         = useState<{ errors: string[]; warnings: string[] } | null>(null);
   // 'type'     → user picks recipe type
   // 'template' → user picks template vs empty canvas
   // null       → canvas active (editing)
@@ -537,9 +654,11 @@ const RecipeBuilder: React.FC = () => {
   } | null>(null);
   const clickStart   = useRef<{ x: number; y: number } | null>(null);
   const wasDrag      = useRef(false);
+  const pollRef      = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => { panRef.current  = pan;  }, [pan]);
   useEffect(() => { zoomRef.current = zoom; }, [zoom]);
+  useEffect(() => { return () => { if (pollRef.current) clearInterval(pollRef.current); }; }, []);
 
   // ── Coordinate helpers ────────────────────────────────────────────────────
   const toCanvas = (sx: number, sy: number) => {
@@ -563,8 +682,66 @@ const RecipeBuilder: React.FC = () => {
   };
 
   const loadRuns = async (id: number) => {
-    try { const res = await recipesAPI.getRuns(id); setRuns(res.data); }
+    try {
+      const res = await recipesAPI.getRuns(id);
+      setRuns(res.data);
+      // If any run is still active, start polling so the sidebar updates automatically
+      const hasActive = res.data.some(r => r.status === 'running' || r.status === 'pending');
+      if (hasActive) startPolling(id);
+    }
     catch { setRuns([]); }
+  };
+
+  // ── Polling ───────────────────────────────────────────────────────────────
+  const startPolling = (id: number) => {
+    if (pollRef.current) clearInterval(pollRef.current);
+    pollRef.current = setInterval(async () => {
+      try {
+        const res = await recipesAPI.getRuns(id);
+        setRuns(res.data);
+        const stillActive = res.data.some(r => r.status === 'running' || r.status === 'pending');
+        if (!stillActive) { clearInterval(pollRef.current!); pollRef.current = null; setRunning(false); }
+      } catch { clearInterval(pollRef.current!); pollRef.current = null; }
+    }, 2500);
+  };
+
+  // ── Validation ────────────────────────────────────────────────────────────
+  const validateRecipe = (): { errors: string[]; warnings: string[] } => {
+    const errors: string[] = [];
+    const warnings: string[] = [];
+
+    if (!name.trim()) errors.push('Recipe name is required.');
+    if (nodes.length === 0) { errors.push('Canvas is empty — add at least one tile.'); return { errors, warnings }; }
+
+    // Required fields per tile type
+    for (const node of nodes) {
+      const cfg = node.config;
+      if (node.tile_type === 'data_source') {
+        const link = ((cfg.drive_folder_link ?? cfg.drive_url ?? '') as string).trim();
+        if (!link) errors.push('Data Source: Drive folder link is required.');
+      }
+      if (node.tile_type === 'dataset') {
+        if (!(cfg.dataset_name as string)?.trim()) errors.push('Dataset: Dataset name is required.');
+      }
+      if (node.tile_type === 'knowledge_base') {
+        if (!(cfg.vector_db_endpoint as string)?.trim()) errors.push('Knowledge Base: Vector DB endpoint is required.');
+        if (!(cfg.index_name as string)?.trim()) errors.push('Knowledge Base: Index / collection name is required.');
+      }
+    }
+
+    // Connectivity: find tiles with no edges at all
+    const connectedIds = new Set(edges.flatMap(e => [e.source, e.target]));
+    const isolated = nodes.filter(n => !connectedIds.has(n.id));
+    if (isolated.length > 0 && nodes.length > 1)
+      warnings.push(`${isolated.length} tile(s) are not connected to any edge.`);
+
+    // Meaningful pipeline hints
+    const types = new Set(nodes.map(n => n.tile_type));
+    if (!types.has('data_source')) warnings.push('No Data Source tile — pipeline has no input.');
+    if (!types.has('knowledge_base')) warnings.push('No Knowledge Base tile — pipeline has no vector DB output.');
+    if (!types.has('dataset')) warnings.push('No Dataset tile — documents will not be stored.');
+
+    return { errors, warnings };
   };
 
   const hydrateFromRecipe = (r: Recipe) => {
@@ -617,20 +794,37 @@ const RecipeBuilder: React.FC = () => {
     } catch { setMsg('Failed to save.'); }
   };
 
-  const runRecipe = async () => {
-    if (!selectedId) { setMsg('Save before running.'); return; }
+  const runRecipe = () => {
+    if (!selectedId) { setMsg('Save the recipe before running.'); return; }
+    const issues = validateRecipe();
+    if (issues.errors.length > 0 || issues.warnings.length > 0) {
+      setValidIssues(issues);
+      return;
+    }
+    void doRun();
+  };
+
+  const doRun = async () => {
+    setValidIssues(null);
     setRunning(true);
+    setRunSidebarOpen(true);
     try {
-      const res = await recipesAPI.run(selectedId);
-      setRuns((p) => [res.data, ...p]);
-      setMsg(`Run started ✓`);
-    } catch { setMsg('Failed to start run.'); }
-    finally { setRunning(false); }
+      const res = await recipesAPI.run(selectedId!);
+      const newRun = res.data;
+      setRuns((p) => [newRun, ...p]);
+      setExpandedRunId(newRun.run_id);
+      setMsg('');
+      startPolling(selectedId!);
+    } catch {
+      setMsg('Failed to start run.');
+      setRunning(false);
+    }
   };
 
   // ── Node helpers ──────────────────────────────────────────────────────────
-  const addTile = (tileType: string, label: string, x: number, y: number) =>
+  const addTile = (tileType: string, label: string, x: number, y: number) => {
     setNodes((p) => [...p, { id: `node_${crypto.randomUUID()}`, tile_type: tileType, label, x, y, config: {} }]);
+  };
 
   const delNode = (nodeId: string) => {
     setNodes((p) => p.filter((n) => n.id !== nodeId));
@@ -645,6 +839,37 @@ const RecipeBuilder: React.FC = () => {
   const addEdge = (src: string, tgt: string) => {
     if (!src || !tgt || src === tgt) return;
     if (edges.some((e) => e.source === src && e.target === tgt)) return;
+
+    const srcNode = nodes.find((n) => n.id === src);
+
+    // When connecting a Dataset tile → auto-insert a small Data Processing tile
+    // between the Dataset and its target (if one isn't already connected to it).
+    if (srcNode?.tile_type === 'dataset') {
+      const alreadyHasDP = nodes.some(
+        (n) => n.tile_type === 'data_processing' && edges.some((e) => e.source === src && e.target === n.id)
+      );
+      if (!alreadyHasDP) {
+        const dpId = `node_${crypto.randomUUID()}`;
+        const tgtNode = nodes.find((n) => n.id === tgt);
+        // Position DP midway between Dataset and target, vertically centred with normal tiles
+        const dpX = tgtNode
+          ? Math.round((srcNode.x + TW + tgtNode.x) / 2 - TWs / 2)
+          : srcNode.x + TW + 60;
+        const dpY = srcNode.y + Math.round((TH - THs) / 2);
+        setNodes((p) => [...p, {
+          id: dpId, tile_type: 'data_processing', label: 'Data Processing',
+          x: dpX, y: dpY,
+          config: { ocr_mode: 'pymupdf', ocr_endpoint: '', enable_chunking: false, chunk_size: 2000 },
+        }]);
+        setEdges((p) => [
+          ...p,
+          { id: `edge_${crypto.randomUUID()}`, source: src, target: dpId },
+          { id: `edge_${crypto.randomUUID()}`, source: dpId, target: tgt },
+        ]);
+        return; // don't create a direct Dataset→target edge
+      }
+    }
+
     setEdges((p) => [...p, { id: `edge_${crypto.randomUUID()}`, source: src, target: tgt }]);
   };
 
@@ -770,8 +995,45 @@ const RecipeBuilder: React.FC = () => {
   };
 
   // ── Port positions (canvas coords) ────────────────────────────────────────
-  const inPort  = (n: RecipeNode) => ({ x: n.x,      y: n.y + TH / 2 });
-  const outPort = (n: RecipeNode) => ({ x: n.x + TW, y: n.y + TH / 2 });
+  const tileW = (n: RecipeNode) => n.tile_type === 'data_processing' ? TWs : TW;
+  const tileH = (n: RecipeNode) => n.tile_type === 'data_processing' ? THs : TH;
+  const inPort  = (n: RecipeNode) => ({ x: n.x,           y: n.y + tileH(n) / 2 });
+  const outPort = (n: RecipeNode) => ({ x: n.x + tileW(n), y: n.y + tileH(n) / 2 });
+
+  // ── Stage-status helpers ──────────────────────────────────────────────────
+  type StageStatus = 'pending' | 'running' | 'completed' | 'failed';
+  const KB_STAGES: TTile[] = ['data_source', 'dataset', 'data_processing', 'metadata_extraction', 'knowledge_base'];
+
+  const deriveStageStatus = (run: RecipeRun, stageType: string): { status: StageStatus; message?: string } => {
+    const L = run.stage_logs as Array<Record<string, unknown>>;
+    const stageLogs = L.filter(l => l.node_type === stageType);
+    const errorLog  = stageLogs.find(l => l.level === 'error');
+    if (errorLog) return { status: 'failed', message: errorLog.message as string };
+    if (run.status === 'completed') return { status: 'completed' };
+    if (stageLogs.length > 0) {
+      const idx = KB_STAGES.indexOf(stageType as TTile);
+      const laterHasLogs = KB_STAGES.slice(idx + 1).some(s => L.some(l => l.node_type === s));
+      return { status: laterHasLogs ? 'completed' : (run.status === 'running' ? 'running' : 'completed') };
+    }
+    if (run.status === 'running') {
+      const idx = KB_STAGES.indexOf(stageType as TTile);
+      const prevAllDone = KB_STAGES.slice(0, idx).every(s => L.some(l => l.node_type === s));
+      if (prevAllDone) return { status: 'running' };
+    }
+    if (run.status === 'failed') return { status: 'pending' };
+    return { status: 'pending' };
+  };
+
+  const formatRunTime = (isoStr: string) => {
+    const diff = Math.floor((Date.now() - new Date(isoStr).getTime()) / 1000);
+    if (diff < 60)   return `${diff}s ago`;
+    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+    return new Date(isoStr).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  };
+
+  const recipeDatasetName  = nodes.find(n => n.tile_type === 'dataset')?.config.dataset_name         as string | undefined;
+  const recipeIndexName    = nodes.find(n => n.tile_type === 'knowledge_base')?.config.index_name    as string | undefined;
+  const recipeEmbedding    = nodes.find(n => n.tile_type === 'knowledge_base')?.config.embedding_provider as string | undefined;
 
   // ── Derived ───────────────────────────────────────────────────────────────
   const hexId  = selectedId ? selectedId.toString(16).padStart(8, '0').toUpperCase() : null;
@@ -787,24 +1049,40 @@ const RecipeBuilder: React.FC = () => {
       <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/5 bg-gray-900/70 backdrop-blur-sm flex-shrink-0">
         <div className="flex items-center gap-3">
           <h2 className="text-sm font-semibold text-gray-100 tracking-tight">Recipe Builder</h2>
+        </div>
+        <div className="flex items-center gap-1.5">
           {hexId && (
-            <span className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-gray-800 border border-gray-700/80 text-[10px] text-gray-500 font-mono">
+            <span className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-gray-800/80 border border-gray-700/80 text-[10px] text-gray-500 font-mono mr-1">
               <Hash size={9} />
               {hexId}
             </span>
           )}
-        </div>
-        <div className="flex items-center gap-1.5">
-          <button onClick={newRecipe}   className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-xs font-medium text-gray-200 transition">
+          <button onClick={newRecipe} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-xs font-medium text-gray-200 transition">
             <Plus size={12} /> New
           </button>
-          <button onClick={saveRecipe}  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white transition">
+          <button onClick={saveRecipe} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white transition">
             <Save size={12} /> Save
           </button>
-          <button onClick={runRecipe} disabled={running}
+          <button
+            onClick={runRecipe} disabled={running}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-xs font-medium text-white transition"
           >
-            <Play size={12} fill="currentColor" /> {running ? 'Running…' : 'Run'}
+            {running
+              ? <><Loader2 size={11} className="animate-spin" /> Running…</>
+              : <><Play size={12} fill="currentColor" /> Run Recipe</>
+            }
+          </button>
+          <button
+            onClick={() => setRunSidebarOpen(o => !o)}
+            title="Toggle run history"
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium transition border ${
+              runSidebarOpen
+                ? 'bg-gray-700 border-gray-600 text-gray-200'
+                : 'bg-gray-800 border-gray-700/60 text-gray-400 hover:bg-gray-700 hover:text-gray-200'
+            }`}
+          >
+            <ClipboardList size={12} />
+            {runs.length > 0 && <span className="text-[10px] font-mono">{runs.length}</span>}
           </button>
         </div>
       </div>
@@ -885,28 +1163,22 @@ const RecipeBuilder: React.FC = () => {
               </div>
             </div>
 
-            {/* Run logs */}
-            <div>
-              <label className="text-[10px] font-bold text-gray-600 uppercase tracking-widest">Run Logs</label>
-              {runs.length === 0
-                ? <p className="text-xs text-gray-700 mt-2 italic">No runs yet.</p>
-                : (
-                  <div className="mt-2 space-y-1.5 max-h-40 overflow-y-auto">
-                    {runs.map((r) => (
-                      <div key={r.id} className="px-2.5 py-2 rounded-lg bg-gray-800/60 border border-gray-700/50">
-                        <div className="text-[10px] font-mono text-gray-400 truncate">{r.run_id}</div>
-                        <div className={`text-[10px] mt-0.5 ${r.status === 'completed' ? 'text-emerald-400' : r.status === 'failed' ? 'text-red-400' : 'text-amber-400'}`}>
-                          {r.status}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )
-              }
-              {msg && (
-                <p className="text-[11px] mt-3 px-2.5 py-1.5 rounded-lg bg-gray-800/50 text-gray-400">{msg}</p>
-              )}
-            </div>
+            {/* Run history shortcut */}
+            {selectedId && (
+              <div>
+                <label className="text-[10px] font-bold text-gray-600 uppercase tracking-widest">Runs</label>
+                <button
+                  onClick={() => setRunSidebarOpen(true)}
+                  className="w-full mt-1.5 flex items-center justify-between px-2.5 py-2 rounded-lg bg-gray-800/60 border border-gray-700/50 hover:bg-gray-700/60 transition"
+                >
+                  <span className="text-[11px] text-gray-400">View run history</span>
+                  <span className="text-[10px] text-gray-600 font-mono">{runs.length} run{runs.length !== 1 ? 's' : ''}</span>
+                </button>
+                {msg && (
+                  <p className="text-[11px] mt-2 px-2.5 py-1.5 rounded-lg bg-gray-800/50 text-gray-400">{msg}</p>
+                )}
+              </div>
+            )}
 
           </div>
         </div>
@@ -1120,9 +1392,12 @@ const RecipeBuilder: React.FC = () => {
             {nodes.map((node) => {
               const m         = TILE_META[node.tile_type as TTile];
               const isConnSrc = connectFrom === node.id;
+              const isDP      = node.tile_type === 'data_processing';
+              const tw        = isDP ? TWs : TW;
+              const th        = isDP ? THs : TH;
 
               return (
-                <div key={node.id} style={{ position: 'absolute', left: node.x, top: node.y, width: TW, height: TH }}>
+                <div key={node.id} style={{ position: 'absolute', left: node.x, top: node.y, width: tw, height: th }}>
 
                   {/* Input port (left) */}
                   <div
@@ -1135,7 +1410,7 @@ const RecipeBuilder: React.FC = () => {
                       }
                     }}
                     style={{
-                      position: 'absolute', left: -PR, top: TH / 2 - PR,
+                      position: 'absolute', left: -PR, top: th / 2 - PR,
                       width: PR * 2, height: PR * 2, borderRadius: '50%', zIndex: 10,
                       background: connectFrom && connectFrom !== node.id ? m.accent : '#111827',
                       border: `2px solid ${connectFrom && connectFrom !== node.id ? m.accent : '#374151'}`,
@@ -1145,64 +1420,101 @@ const RecipeBuilder: React.FC = () => {
                     }}
                   />
 
-                  {/* Tile body */}
-                  <div
-                    onMouseDown={(e) => handleNodeDown(e, node)}
-                    onMouseUp={(e) => handleNodeUp(e, node)}
-                    style={{
-                      width: '100%', height: '100%',
-                      background: m.bg,
-                      border: `1px solid ${isConnSrc ? m.accent : m.border}`,
-                      borderLeft: `3px solid ${m.accent}`,
-                      borderRadius: 10,
-                      cursor: 'grab',
-                      boxShadow: isConnSrc
-                        ? `0 0 0 2px ${m.accent}50, 0 8px 28px rgba(0,0,0,0.55)`
-                        : '0 4px 18px rgba(0,0,0,0.45)',
-                      transition: 'box-shadow 0.15s, border-color 0.15s',
-                      position: 'relative',
-                      overflow: 'hidden',
-                    }}
-                  >
-                    {/* Subtle inner gradient */}
-                    <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(135deg, ${m.accent}08 0%, transparent 60%)`, pointerEvents: 'none' }} />
-
-                    {/* Delete button */}
-                    <button
-                      onMouseDown={(e) => e.stopPropagation()}
-                      onClick={(e) => { e.stopPropagation(); delNode(node.id); }}
+                  {/* ── Tile body ──────────────────────────────────────────── */}
+                  {isDP ? (
+                    /* Small pill tile for Data Processing */
+                    <div
+                      onMouseDown={(e) => handleNodeDown(e, node)}
+                      onMouseUp={(e) => handleNodeUp(e, node)}
                       style={{
-                        position: 'absolute', top: 5, right: 5,
-                        width: 18, height: 18, borderRadius: 5, border: 'none',
-                        background: 'rgba(255,255,255,0.05)', cursor: 'pointer',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        color: '#4b5563', zIndex: 2,
+                        width: '100%', height: '100%',
+                        background: m.bg,
+                        border: `1.5px solid ${isConnSrc ? m.accent : m.border}`,
+                        borderRadius: th / 2,           // full pill shape
+                        cursor: 'grab',
+                        boxShadow: isConnSrc
+                          ? `0 0 0 2px ${m.accent}50, 0 4px 14px rgba(0,0,0,0.55)`
+                          : `0 2px 10px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.04)`,
+                        transition: 'box-shadow 0.15s, border-color 0.15s',
+                        position: 'relative', overflow: 'hidden',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+                        padding: '0 10px 0 8px',
                       }}
-                      className="hover:!bg-red-500/25 hover:!text-red-400 transition"
                     >
-                      <X size={9} />
-                    </button>
-
-                    {/* Content */}
-                    <div style={{ padding: '10px 26px 10px 10px', height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 5, position: 'relative', zIndex: 1 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                        <div style={{
-                          width: 27, height: 27, borderRadius: 7,
-                          background: `${m.accent}1a`,
+                      {/* inner glow accent */}
+                      <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(90deg, ${m.accent}10 0%, transparent 70%)`, pointerEvents: 'none', borderRadius: 'inherit' }} />
+                      <div style={{ width: 20, height: 20, borderRadius: 10, background: `${m.accent}22`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, position: 'relative', zIndex: 1 }}>
+                        <m.Icon size={10} style={{ color: m.accent }} />
+                      </div>
+                      <span style={{ fontSize: 10, fontWeight: 600, color: '#d1d5db', whiteSpace: 'nowrap', position: 'relative', zIndex: 1, letterSpacing: '0.01em' }}>
+                        {m.label}
+                      </span>
+                      {/* delete */}
+                      <button
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => { e.stopPropagation(); delNode(node.id); }}
+                        style={{
+                          position: 'absolute', top: 3, right: 4,
+                          width: 14, height: 14, borderRadius: 7, border: 'none',
+                          background: 'transparent', cursor: 'pointer',
                           display: 'flex', alignItems: 'center', justifyContent: 'center',
-                          flexShrink: 0,
-                        }}>
-                          <m.Icon size={13} style={{ color: m.accent }} />
+                          color: '#4b5563', zIndex: 2,
+                        }}
+                        className="hover:!text-red-400 transition"
+                      >
+                        <X size={7} />
+                      </button>
+                    </div>
+                  ) : (
+                    /* Normal tile */
+                    <div
+                      onMouseDown={(e) => handleNodeDown(e, node)}
+                      onMouseUp={(e) => handleNodeUp(e, node)}
+                      style={{
+                        width: '100%', height: '100%',
+                        background: m.bg,
+                        border: `1px solid ${isConnSrc ? m.accent : m.border}`,
+                        borderLeft: `3px solid ${m.accent}`,
+                        borderRadius: 10,
+                        cursor: 'grab',
+                        boxShadow: isConnSrc
+                          ? `0 0 0 2px ${m.accent}50, 0 8px 28px rgba(0,0,0,0.55)`
+                          : '0 4px 18px rgba(0,0,0,0.45)',
+                        transition: 'box-shadow 0.15s, border-color 0.15s',
+                        position: 'relative',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(135deg, ${m.accent}08 0%, transparent 60%)`, pointerEvents: 'none' }} />
+                      <button
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => { e.stopPropagation(); delNode(node.id); }}
+                        style={{
+                          position: 'absolute', top: 5, right: 5,
+                          width: 18, height: 18, borderRadius: 5, border: 'none',
+                          background: 'rgba(255,255,255,0.05)', cursor: 'pointer',
+                          display: 'flex', alignItems: 'center', justifyContent: 'center',
+                          color: '#4b5563', zIndex: 2,
+                        }}
+                        className="hover:!bg-red-500/25 hover:!text-red-400 transition"
+                      >
+                        <X size={9} />
+                      </button>
+                      <div style={{ padding: '10px 26px 10px 10px', height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 5, position: 'relative', zIndex: 1 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                          <div style={{ width: 27, height: 27, borderRadius: 7, background: `${m.accent}1a`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                            <m.Icon size={13} style={{ color: m.accent }} />
+                          </div>
+                          <span style={{ fontSize: 11, fontWeight: 600, color: '#e5e7eb', lineHeight: 1.2 }}>
+                            {m.label}
+                          </span>
                         </div>
-                        <span style={{ fontSize: 11, fontWeight: 600, color: '#e5e7eb', lineHeight: 1.2 }}>
-                          {m.label}
+                        <span style={{ fontSize: 10, color: '#6b7280', paddingLeft: 34, lineHeight: 1.3, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
+                          {m.sub(node.config)}
                         </span>
                       </div>
-                      <span style={{ fontSize: 10, color: '#6b7280', paddingLeft: 34, lineHeight: 1.3, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
-                        {m.sub(node.config)}
-                      </span>
                     </div>
-                  </div>
+                  )}
 
                   {/* Output port (right) */}
                   <div
@@ -1213,7 +1525,7 @@ const RecipeBuilder: React.FC = () => {
                       setConnectMouse(outPort(node));
                     }}
                     style={{
-                      position: 'absolute', right: -PR, top: TH / 2 - PR,
+                      position: 'absolute', right: -PR, top: th / 2 - PR,
                       width: PR * 2, height: PR * 2, borderRadius: '50%', zIndex: 10,
                       background: isConnSrc ? m.accent : '#111827',
                       border: `2px solid ${isConnSrc ? m.accent : '#374151'}`,
@@ -1252,6 +1564,145 @@ const RecipeBuilder: React.FC = () => {
             {Math.round(zoom * 100)}%
           </div>
         </div>
+
+        {/* ── Run Sidebar ──────────────────────────────────────────────── */}
+        {runSidebarOpen && (
+          <div className="w-80 flex-shrink-0 flex flex-col border-l border-white/5 bg-gray-900/60 backdrop-blur-sm overflow-hidden">
+            {/* sidebar header */}
+            <div className="flex items-center justify-between px-4 py-3 border-b border-white/5 flex-shrink-0">
+              <div className="flex items-center gap-2">
+                <ClipboardList size={13} className="text-gray-400" />
+                <span className="text-xs font-semibold text-gray-200">Recipe Runs</span>
+                {running && <Loader2 size={11} className="animate-spin text-emerald-400 ml-1" />}
+              </div>
+              <button onClick={() => setRunSidebarOpen(false)} className="text-gray-600 hover:text-gray-300 transition">
+                <X size={14} />
+              </button>
+            </div>
+
+            {/* run list */}
+            <div className="flex-1 overflow-y-auto p-3 space-y-2">
+              {runs.length === 0 ? (
+                <div className="flex flex-col items-center justify-center h-32 text-center">
+                  <ClipboardList size={22} className="text-gray-700 mb-2" />
+                  <p className="text-xs text-gray-600">No runs yet.</p>
+                  <p className="text-[10px] text-gray-700 mt-1">Press "Run Recipe" to start.</p>
+                </div>
+              ) : runs.map((run) => {
+                const isExpanded = expandedRunId === run.run_id;
+                const statusColor = run.status === 'completed' ? 'text-emerald-400'
+                  : run.status === 'failed' ? 'text-red-400'
+                  : run.status === 'running' ? 'text-amber-400'
+                  : 'text-gray-500';
+                const statusDot   = run.status === 'completed' ? 'bg-emerald-400'
+                  : run.status === 'failed' ? 'bg-red-400'
+                  : run.status === 'running' ? 'bg-amber-400 animate-pulse'
+                  : 'bg-gray-600';
+
+                return (
+                  <div key={run.run_id} className="rounded-xl border border-gray-700/60 bg-gray-800/40 overflow-hidden">
+                    {/* run header row */}
+                    <button
+                      className="w-full flex items-center gap-2.5 px-3 py-2.5 text-left hover:bg-gray-700/30 transition"
+                      onClick={() => setExpandedRunId(isExpanded ? null : run.run_id)}
+                    >
+                      <div className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${statusDot}`} />
+                      <div className="flex-1 min-w-0">
+                        <div className="text-[10px] font-mono text-gray-300 truncate">{run.run_id}</div>
+                        <div className={`text-[9px] font-medium mt-0.5 capitalize ${statusColor}`}>{run.status}</div>
+                      </div>
+                      <span className="text-[9px] text-gray-600 flex-shrink-0">{formatRunTime(run.created_at)}</span>
+                      <ChevronDown size={10} className={`text-gray-600 flex-shrink-0 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+                    </button>
+
+                    {/* expanded details */}
+                    {isExpanded && (
+                      <div className="border-t border-gray-700/40 px-3 pt-3 pb-3 space-y-3">
+
+                        {/* meta grid */}
+                        <div className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[10px]">
+                          {[
+                            ['Run ID',   run.run_id],
+                            ['Status',   run.status],
+                            ['Dataset',  (run.run_metadata?.dataset_name as string) || recipeDatasetName || '—'],
+                            ['Index',    (run.run_metadata?.index_name   as string) || recipeIndexName    || '—'],
+                            ['Embeddings', (run.run_metadata?.embedding_provider as string) || recipeEmbedding || '—'],
+                            ['Files',    (run.run_metadata?.file_count   as string | number) ?? '—'],
+                            ['Started',  new Date(run.created_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })],
+                          ].map(([k, v]) => (
+                            <React.Fragment key={String(k)}>
+                              <span className="text-gray-600 whitespace-nowrap">{k}</span>
+                              <span className={`font-mono truncate ${k === 'Status' ? statusColor : 'text-gray-300'}`}>{String(v)}</span>
+                            </React.Fragment>
+                          ))}
+                        </div>
+
+                        {/* stage pipeline */}
+                        <div>
+                          <div className="text-[9px] font-bold text-gray-600 uppercase tracking-widest mb-2">Stage Pipeline</div>
+                          <div className="space-y-1">
+                            {KB_STAGES.map((stageType, idx) => {
+                              const sm   = TILE_META[stageType];
+                              const { status: sStatus, message: sMsg } = deriveStageStatus(run, stageType);
+                              const isDP = stageType === 'data_processing';
+                              return (
+                                <div key={stageType} className="relative">
+                                  {/* connector line */}
+                                  {idx < KB_STAGES.length - 1 && (
+                                    <div className="absolute left-[14px] top-[28px] w-px h-2 bg-gray-700/60 z-0" />
+                                  )}
+                                  <div className={`relative z-10 flex items-start gap-2.5 px-2.5 py-1.5 rounded-lg transition ${
+                                    sStatus === 'running' ? 'bg-amber-500/8 border border-amber-500/20' : 'bg-transparent'
+                                  }`}>
+                                    {/* status icon */}
+                                    <div className="flex-shrink-0 mt-0.5">
+                                      {sStatus === 'completed' && <CheckCircle2 size={14} className="text-emerald-400" />}
+                                      {sStatus === 'failed'    && <AlertTriangle size={14} className="text-red-400" />}
+                                      {sStatus === 'running'   && <Loader2 size={14} className="animate-spin text-amber-400" />}
+                                      {sStatus === 'pending'   && (
+                                        <div className="w-3.5 h-3.5 rounded-full border-2 border-gray-700 mt-0.5" />
+                                      )}
+                                    </div>
+                                    <div className="flex-1 min-w-0">
+                                      <div className="flex items-center gap-1.5">
+                                        <span style={{ color: sm.accent }} className="text-[9px]">
+                                          <sm.Icon size={9} />
+                                        </span>
+                                        <span className={`text-[10px] font-medium ${
+                                          sStatus === 'completed' ? 'text-gray-300'
+                                          : sStatus === 'running'   ? 'text-amber-300'
+                                          : sStatus === 'failed'    ? 'text-red-300'
+                                          : 'text-gray-600'
+                                        }`}>
+                                          {sm.label}{isDP && <span className="text-[9px] ml-1 text-gray-700">(auto)</span>}
+                                        </span>
+                                        {sStatus === 'running' && (
+                                          <span className="text-[9px] text-amber-500 animate-pulse ml-auto">processing…</span>
+                                        )}
+                                        {sStatus === 'completed' && (
+                                          <span className="text-[9px] text-emerald-600 ml-auto">✓</span>
+                                        )}
+                                      </div>
+                                      {sMsg && (
+                                        <p className={`text-[9px] mt-0.5 font-mono leading-relaxed ${sStatus === 'failed' ? 'text-red-400' : 'text-gray-500'}`}>
+                                          {sMsg}
+                                        </p>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Config modal */}
@@ -1261,6 +1712,62 @@ const RecipeBuilder: React.FC = () => {
           onClose={() => setEditNode(null)}
           onSave={(nodeId, cfg) => { updateConfig(nodeId, cfg); setEditNode(null); }}
         />
+      )}
+
+      {/* ── Validation Modal ────────────────────────────────────────────────── */}
+      {validIssues && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm">
+          <div className="bg-gray-900 border border-gray-700/80 rounded-2xl w-[440px] shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-gray-800 flex items-center gap-2.5">
+              <AlertTriangle size={16} className="text-amber-400 flex-shrink-0" />
+              <h3 className="text-sm font-semibold text-gray-100">Recipe validation</h3>
+            </div>
+            <div className="px-5 py-4 space-y-3 max-h-80 overflow-y-auto">
+              {validIssues.errors.length > 0 && (
+                <div>
+                  <p className="text-[10px] font-bold text-red-400 uppercase tracking-widest mb-1.5">Blocking errors</p>
+                  <ul className="space-y-1.5">
+                    {validIssues.errors.map((e, i) => (
+                      <li key={i} className="flex items-start gap-2 px-3 py-2 rounded-lg bg-red-950/40 border border-red-800/40">
+                        <AlertTriangle size={11} className="text-red-400 flex-shrink-0 mt-0.5" />
+                        <span className="text-xs text-red-300">{e}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {validIssues.warnings.length > 0 && (
+                <div>
+                  <p className="text-[10px] font-bold text-amber-400 uppercase tracking-widest mb-1.5">Warnings</p>
+                  <ul className="space-y-1.5">
+                    {validIssues.warnings.map((w, i) => (
+                      <li key={i} className="flex items-start gap-2 px-3 py-2 rounded-lg bg-amber-950/40 border border-amber-800/40">
+                        <AlertTriangle size={11} className="text-amber-400 flex-shrink-0 mt-0.5" />
+                        <span className="text-xs text-amber-300">{w}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+            <div className="px-5 py-3.5 border-t border-gray-800 flex items-center justify-end gap-2">
+              <button
+                onClick={() => setValidIssues(null)}
+                className="px-4 py-1.5 rounded-lg bg-gray-800 hover:bg-gray-700 text-sm text-gray-300 transition"
+              >
+                Fix Issues
+              </button>
+              {validIssues.errors.length === 0 && (
+                <button
+                  onClick={() => void doRun()}
+                  className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-semibold text-white transition"
+                >
+                  Run Anyway
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
