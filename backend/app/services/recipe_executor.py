@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from secrets import token_hex
-from typing import Any
+from typing import Any, Optional
 from xml.etree import ElementTree as ET
 
 import httpx
@@ -92,6 +93,34 @@ class RecipeExecutor:
             details=details,
         )
 
+    def _get_drive_auth(self) -> tuple[Optional[str], Optional[str]]:
+        """Return (bearer_token, api_key).
+
+        Service Account is tried first (works for any "Anyone with link" folder).
+        Falls back to a plain API key if no SA file is configured.
+        """
+        sa_file = settings.GOOGLE_SERVICE_ACCOUNT_FILE
+        if sa_file and os.path.exists(sa_file):
+            try:
+                from google.auth.transport.requests import Request as GoogleRequest  # type: ignore[import]
+                from google.oauth2 import service_account  # type: ignore[import]
+
+                creds = service_account.Credentials.from_service_account_file(
+                    sa_file,
+                    scopes=["https://www.googleapis.com/auth/drive.readonly"],
+                )
+                creds.refresh(GoogleRequest())
+                return creds.token, None
+            except Exception as exc:
+                raise RuntimeError(f"Failed to load service account credentials: {exc}") from exc
+
+        # GOOGLE_DRIVE_API_KEY takes priority; fall back to the general
+        # GOOGLE_API_KEY which may also have Drive API access enabled.
+        api_key = settings.GOOGLE_DRIVE_API_KEY or settings.GOOGLE_API_KEY
+        if api_key:
+            return None, api_key
+        return None, None
+
     @staticmethod
     def _folder_id_from_link(url: str) -> str | None:
         if not url:
@@ -106,35 +135,65 @@ class RecipeExecutor:
                 return match.group(1)
         return None
 
-    def _list_drive_files(self, folder_id: str, drive_api_key: str) -> list[dict[str, Any]]:
-        q = f"'{folder_id}' in parents and trashed = false"
-        params = {
-            "q": q,
+    def _list_drive_files(
+        self, folder_id: str, token: Optional[str], api_key: Optional[str]
+    ) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {
+            "q": f"'{folder_id}' in parents and trashed = false",
             "fields": "files(id,name,mimeType,webViewLink)",
             "includeItemsFromAllDrives": "true",
             "supportsAllDrives": "true",
-            "key": drive_api_key,
             "pageSize": 1000,
         }
+        headers: dict[str, str] = {}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        elif api_key:
+            params["key"] = api_key
+        else:
+            raise ValueError(
+                "No Google credentials configured. "
+                "Add GOOGLE_SERVICE_ACCOUNT_FILE (recommended) or "
+                "GOOGLE_DRIVE_API_KEY to backend/.env"
+            )
         url = "https://www.googleapis.com/drive/v3/files"
+        all_files: list[dict[str, Any]] = []
         with httpx.Client(timeout=30.0) as client:
-            response = client.get(url, params=params)
-            response.raise_for_status()
-            payload = response.json()
-        return payload.get("files", [])
+            page_token: Optional[str] = None
+            while True:
+                if page_token:
+                    params["pageToken"] = page_token
+                response = client.get(url, params=params, headers=headers)
+                response.raise_for_status()
+                payload = response.json()
+                all_files.extend(payload.get("files", []))
+                page_token = payload.get("nextPageToken")
+                if not page_token:
+                    break
+        return all_files
 
-    def _download_drive_file(self, file_id: str, mime_type: str, drive_api_key: str) -> bytes:
+    def _download_drive_file(
+        self, file_id: str, mime_type: str, token: Optional[str], api_key: Optional[str]
+    ) -> bytes:
         export_map = {
             "application/vnd.google-apps.document": "text/plain",
             "application/vnd.google-apps.spreadsheet": "text/csv",
         }
+        headers: dict[str, str] = {}
+        params: dict[str, str] = {}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        elif api_key:
+            params["key"] = api_key
         with httpx.Client(timeout=60.0) as client:
             if mime_type in export_map:
                 url = f"https://www.googleapis.com/drive/v3/files/{file_id}/export"
-                response = client.get(url, params={"mimeType": export_map[mime_type], "key": drive_api_key})
+                params["mimeType"] = export_map[mime_type]
+                response = client.get(url, params=params, headers=headers)
             else:
                 url = f"https://www.googleapis.com/drive/v3/files/{file_id}"
-                response = client.get(url, params={"alt": "media", "key": drive_api_key})
+                params["alt"] = "media"
+                response = client.get(url, params=params, headers=headers)
             response.raise_for_status()
             return response.content
 
@@ -339,32 +398,67 @@ class RecipeExecutor:
             self.supabase.log_run(recipe.id, run.run_id, recipe.name, recipe.recipe_type)
         self._log_stage(run, "init", "ok", {"dataset_key": dataset_key})
 
+        # Check for dataset name collision BEFORE doing any work
+        dataset_name_requested = str(dataset_cfg.get("dataset_name") or "").strip()
         folder_link = str(source_cfg.get("drive_folder_link") or "").strip()
-        drive_api_key = str(source_cfg.get("drive_api_key") or settings.GOOGLE_DRIVE_API_KEY or "").strip()
+
+        # Dataset name collision check — warn if same name exists with a different source
+        if dataset_name_requested and self.supabase.enabled:
+            existing = self.supabase.fetch_dataset_by_name(dataset_name_requested)
+            if existing:
+                existing_link = str(existing.get("source_link") or "")
+                if existing_link and existing_link != folder_link:
+                    # Different source → flag as warning in logs so the frontend can surface it
+                    self._log_stage(run, "init", "warning", {
+                        "dataset_name_collision": True,
+                        "dataset_name": dataset_name_requested,
+                        "existing_source": existing_link,
+                        "new_source": folder_link,
+                        "reason": (
+                            f"Dataset '{dataset_name_requested}' already exists but points to a "
+                            f"different source. The existing record will be updated."
+                        ),
+                    })
+                else:
+                    # Same source — safe to reuse existing dataset_key
+                    dataset_key = str(existing.get("dataset_key") or dataset_key)
+                    run_meta["dataset_key"] = dataset_key
+                    run.run_metadata = run_meta
+                    self.db.add(run); self.db.commit(); self.db.refresh(run)
+
         folder_id = self._folder_id_from_link(folder_link)
         if not folder_id:
             self._log_stage(run, "data_source", "error", {"reason": "Invalid Google Drive folder link"})
             run.status = "failed"
-            self.db.add(run)
-            self.db.commit()
-            self.db.refresh(run)
-            return run
-        if not drive_api_key:
-            self._log_stage(
-                run,
-                "data_source",
-                "error",
-                {"reason": "GOOGLE_DRIVE_API_KEY is required for folder listing"},
-            )
-            run.status = "failed"
-            self.db.add(run)
-            self.db.commit()
-            self.db.refresh(run)
+            self.db.add(run); self.db.commit(); self.db.refresh(run)
             return run
 
-        self._log_stage(run, "data_source", "started", {"folder_id": folder_id})
+        # Resolve Google credentials (SA token preferred, API key as fallback)
         try:
-            drive_files = self._list_drive_files(folder_id, drive_api_key)
+            drive_token, drive_api_key = self._get_drive_auth()
+        except RuntimeError as exc:
+            self._log_stage(run, "data_source", "error", {"reason": str(exc)})
+            run.status = "failed"
+            self.db.add(run); self.db.commit(); self.db.refresh(run)
+            return run
+
+        if not drive_token and not drive_api_key:
+            self._log_stage(
+                run, "data_source", "error",
+                {"reason": (
+                    "No Google credentials configured. "
+                    "Add GOOGLE_SERVICE_ACCOUNT_FILE (recommended) or "
+                    "GOOGLE_DRIVE_API_KEY to backend/.env"
+                )},
+            )
+            run.status = "failed"
+            self.db.add(run); self.db.commit(); self.db.refresh(run)
+            return run
+
+        auth_method = "service_account" if drive_token else "api_key"
+        self._log_stage(run, "data_source", "started", {"folder_id": folder_id, "auth": auth_method})
+        try:
+            drive_files = self._list_drive_files(folder_id, drive_token, drive_api_key)
         except Exception as exc:
             self._log_stage(run, "data_source", "error", {"reason": str(exc)})
             run.status = "failed"
@@ -400,7 +494,7 @@ class RecipeExecutor:
                 content_bytes=b"",
             )
             try:
-                doc.content_bytes = self._download_drive_file(file_id, mime_type, drive_api_key)
+                doc.content_bytes = self._download_drive_file(file_id, mime_type, drive_token, drive_api_key)
                 documents.append(doc)
                 self._log_document(run, dataset_key, doc, "download", "ok", {"mime_type": mime_type})
             except Exception as exc:
@@ -481,6 +575,24 @@ class RecipeExecutor:
             {"documents_processed": len(processed_docs), "dataset_key": dataset_key},
         )
 
+        # Persist dataset record to Supabase (fire-and-forget; errors are non-fatal)
+        if self.supabase.enabled:
+            kb_cfg_now = kb_node.get("config", {}) if isinstance(kb_node, dict) else {}
+            _ok, _err = self.supabase.store_dataset(
+                dataset_key=dataset_key,
+                dataset_name=str(dataset_cfg.get("dataset_name") or dataset_key),
+                run_id=run.run_id,
+                recipe_id=recipe.id,
+                source_type=str(source_cfg.get("source_type") or "google_drive"),
+                source_link=str(source_cfg.get("drive_folder_link") or ""),
+                file_count=len(processed_docs),
+                collection_name=str(kb_cfg_now.get("collection_name") or kb_cfg_now.get("index_name") or ""),
+                vector_name=str(kb_cfg_now.get("index_name") or "") if kb_cfg_now.get("collection_name") else "",
+            )
+            if not _ok:
+                import logging as _logging
+                _logging.getLogger(__name__).warning("store_dataset failed: %s", _err)
+
         # Stage: Data Processing (embeddings)
         provider = str(processing_cfg.get("embedding_provider") or "ollama").lower()
         embedding_model = str(processing_cfg.get("embedding_model") or settings.OLLAMA_MODEL)
@@ -533,13 +645,20 @@ class RecipeExecutor:
         # Stage: Knowledge Base push to Qdrant
         qdrant_endpoint = str(kb_cfg.get("vector_db_endpoint") or settings.QDRANT_URL or "").strip()
         qdrant_api_key = str(kb_cfg.get("vector_db_api_key") or settings.QDRANT_API_KEY or "").strip()
-        index_name = str(kb_cfg.get("index_name") or "").strip()
-        self._log_stage(run, "knowledge_base", "started", {"index_name": index_name})
+        # collection_name → top-level Qdrant collection
+        # index_name      → named vector within that collection (may be empty for single-vector collections)
+        collection_name = str(kb_cfg.get("collection_name") or kb_cfg.get("index_name") or "").strip()
+        vector_name = str(kb_cfg.get("index_name") or "").strip() if kb_cfg.get("collection_name") else ""
+        self._log_stage(run, "knowledge_base", "started", {
+            "collection_name": collection_name,
+            "vector_name": vector_name,
+        })
         ok, err = QdrantService.upsert_points(
-            collection_name=index_name,
+            collection_name=collection_name,
             points=vector_points,
             endpoint=qdrant_endpoint,
             api_key=qdrant_api_key,
+            vector_name=vector_name or None,
         )
         if not ok:
             self._log_stage(run, "knowledge_base", "error", {"reason": err or "Qdrant upsert failed"})

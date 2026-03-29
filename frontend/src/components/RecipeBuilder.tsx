@@ -59,7 +59,7 @@ const TILE_META: Record<TTile, {
   knowledge_base: {
     label: 'Knowledge Base', Icon: BookOpen,
     accent: '#f472b6', bg: 'rgba(31,10,26,.94)', border: '#be185d',
-    sub: (c) => c.index_name ? `Index: ${c.index_name}` : 'Configure KB',
+    sub: (c) => c.collection_name ? `${String(c.collection_name)} / ${String(c.index_name || '…')}` : 'Configure KB',
   },
 };
 
@@ -83,7 +83,7 @@ const mkTemplate = (): { nodes: RecipeNode[]; edges: RecipeEdge[] } => {
       { id: ids[1], tile_type: 'dataset',              label: 'Dataset',             x: 60 + gap,                  y: 180,  config: { dataset_name: '' } },
       { id: ids[2], tile_type: 'data_processing',      label: 'Data Processing',     x: 60 + gap * 2,              y: dpY,  config: { ocr_mode: 'pymupdf', ocr_endpoint: '', enable_chunking: false, chunk_size: 2000 } },
       { id: ids[3], tile_type: 'metadata_extraction',  label: 'Metadata Extraction', x: 60 + gap * 2 + gapS,       y: 180,  config: { metadata_model: 'gemini-2.5-flash', metadata_schema_json: '', metadata_system_prompt: '' } },
-      { id: ids[4], tile_type: 'knowledge_base',       label: 'Knowledge Base',      x: 60 + gap * 3 + gapS,       y: 180,  config: { vector_db_endpoint: '', vector_db_api_key: '', index_name: '', embedding_provider: 'ollama', embedding_model: '' } },
+      { id: ids[4], tile_type: 'knowledge_base',       label: 'Knowledge Base',      x: 60 + gap * 3 + gapS,       y: 180,  config: { vector_db_endpoint: '', vector_db_api_key: '', collection_name: '', index_name: '', embedding_provider: 'ollama', embedding_model: '' } },
     ],
     edges: [
       { id: `edge_${crypto.randomUUID()}`, source: ids[0], target: ids[1] },
@@ -95,8 +95,80 @@ const mkTemplate = (): { nodes: RecipeNode[]; edges: RecipeEdge[] } => {
 };
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// Config Modal
+// Config Modal — shared field helpers (defined OUTSIDE ConfigModal so their
+// function identity is stable across renders and React never remounts inputs)
 // ═══════════════════════════════════════════════════════════════════════════════
+
+// Context that carries cfg + setter so child field components can read/update
+// modal state without needing props drilling through every JSX tree level.
+const ModalCtx = React.createContext<{
+  cfg: Record<string, unknown>;
+  set: (k: string, v: unknown) => void;
+}>({ cfg: {}, set: () => {} });
+
+const Field = ({ label, k, ph, type = 'text', hint }: {
+  label: string; k: string; ph?: string; type?: string; hint?: string;
+}) => {
+  const { cfg, set } = React.useContext(ModalCtx);
+  return (
+    <div>
+      <label className="block text-xs font-medium text-gray-400 mb-1.5">{label}</label>
+      <input
+        type={type}
+        value={String(cfg[k] ?? '')}
+        onChange={(e) => set(k, e.target.value)}
+        placeholder={ph}
+        className="w-full bg-gray-800/80 border border-gray-700 rounded-lg px-3 py-2 text-sm text-gray-100 focus:outline-none focus:ring-1 focus:ring-indigo-500 placeholder-gray-600 transition"
+      />
+      {hint && <p className="text-xs text-gray-500 mt-1">{hint}</p>}
+    </div>
+  );
+};
+
+const Sel = ({ label, k, opts, hint }: {
+  label: string; k: string; opts: { v: string; l: string }[]; hint?: string;
+}) => {
+  const { cfg, set } = React.useContext(ModalCtx);
+  return (
+    <div>
+      <label className="block text-xs font-medium text-gray-400 mb-1.5">{label}</label>
+      <select
+        value={String(cfg[k] ?? opts[0]?.v ?? '')}
+        onChange={(e) => set(k, e.target.value)}
+        className="w-full bg-gray-800/80 border border-gray-700 rounded-lg px-3 py-2 text-sm text-gray-100 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+      >
+        {opts.map((o) => <option key={o.v} value={o.v}>{o.l}</option>)}
+      </select>
+      {hint && <p className="text-xs text-gray-500 mt-1">{hint}</p>}
+    </div>
+  );
+};
+
+const Toggle = ({ label, k, hint }: { label: string; k: string; hint?: string }) => {
+  const { cfg, set } = React.useContext(ModalCtx);
+  return (
+    <div className="flex items-center justify-between py-1">
+      <div>
+        <span className="text-sm text-gray-200">{label}</span>
+        {hint && <p className="text-xs text-gray-500">{hint}</p>}
+      </div>
+      <button
+        onClick={() => set(k, !cfg[k])}
+        className={`relative inline-flex w-10 h-5 rounded-full transition-colors ${cfg[k] ? 'bg-indigo-600' : 'bg-gray-700'}`}
+      >
+        <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${cfg[k] ? 'translate-x-5' : 'translate-x-0'}`} />
+      </button>
+    </div>
+  );
+};
+
+const Section = ({ title, children }: { title: string; children: React.ReactNode }) => (
+  <div className="border-t border-gray-800 pt-4 mt-2 space-y-3">
+    <p className="text-[10px] font-bold text-gray-500 uppercase tracking-widest">{title}</p>
+    {children}
+  </div>
+);
+
 interface ModalProps {
   node: RecipeNode;
   onClose: () => void;
@@ -120,12 +192,12 @@ const SOURCE_TYPES = [
 const ConfigModal: React.FC<ModalProps> = ({ node, onClose, onSave }) => {
   const m = TILE_META[node.tile_type as TTile];
   const [cfg, setCfg] = useState<Record<string, unknown>>({ ...node.config });
-  const set = (k: string, v: unknown) => setCfg((p) => ({ ...p, [k]: v }));
+  const set = React.useCallback((k: string, v: unknown) => setCfg((p) => ({ ...p, [k]: v })), []);
 
   // Data Source — test connection state
   const [testStatus, setTestStatus] = useState<TestStatus>({ state: 'idle' });
 
-  // Data Processing — JSON schema file upload
+  // Metadata Extraction — JSON schema file upload
   const jsonFileRef = useRef<HTMLInputElement>(null);
   const [jsonParseError, setJsonParseError] = useState<string | null>(null);
 
@@ -144,7 +216,7 @@ const ConfigModal: React.FC<ModalProps> = ({ node, onClose, onSave }) => {
       }
     };
     reader.readAsText(file);
-    e.target.value = '';   // allow re-uploading the same file
+    e.target.value = '';
   };
 
   const validateSchemaJson = (value: string) => {
@@ -176,58 +248,8 @@ const ConfigModal: React.FC<ModalProps> = ({ node, onClose, onSave }) => {
     }
   };
 
-  const Field = ({ label, k, ph, type = 'text', hint }: { label: string; k: string; ph?: string; type?: string; hint?: string }) => (
-    <div>
-      <label className="block text-xs font-medium text-gray-400 mb-1.5">{label}</label>
-      <input
-        type={type}
-        value={String(cfg[k] ?? '')}
-        onChange={(e) => set(k, e.target.value)}
-        placeholder={ph}
-        className="w-full bg-gray-800/80 border border-gray-700 rounded-lg px-3 py-2 text-sm text-gray-100 focus:outline-none focus:ring-1 focus:ring-indigo-500 placeholder-gray-600 transition"
-      />
-      {hint && <p className="text-xs text-gray-500 mt-1">{hint}</p>}
-    </div>
-  );
-
-  const Sel = ({ label, k, opts, hint }: { label: string; k: string; opts: { v: string; l: string }[]; hint?: string }) => (
-    <div>
-      <label className="block text-xs font-medium text-gray-400 mb-1.5">{label}</label>
-      <select
-        value={String(cfg[k] ?? opts[0]?.v ?? '')}
-        onChange={(e) => set(k, e.target.value)}
-        className="w-full bg-gray-800/80 border border-gray-700 rounded-lg px-3 py-2 text-sm text-gray-100 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-      >
-        {opts.map((o) => <option key={o.v} value={o.v}>{o.l}</option>)}
-      </select>
-      {hint && <p className="text-xs text-gray-500 mt-1">{hint}</p>}
-    </div>
-  );
-
-  const Toggle = ({ label, k, hint }: { label: string; k: string; hint?: string }) => (
-    <div className="flex items-center justify-between py-1">
-      <div>
-        <span className="text-sm text-gray-200">{label}</span>
-        {hint && <p className="text-xs text-gray-500">{hint}</p>}
-      </div>
-      <button
-        onClick={() => set(k, !cfg[k])}
-        className={`relative inline-flex w-10 h-5 rounded-full transition-colors ${cfg[k] ? 'bg-indigo-600' : 'bg-gray-700'}`}
-      >
-        <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${cfg[k] ? 'translate-x-5' : 'translate-x-0'}`} />
-      </button>
-    </div>
-  );
-
-
-  const Section = ({ title, children }: { title: string; children: React.ReactNode }) => (
-    <div className="border-t border-gray-800 pt-4 mt-2 space-y-3">
-      <p className="text-[10px] font-bold text-gray-500 uppercase tracking-widest">{title}</p>
-      {children}
-    </div>
-  );
-
   return (
+    <ModalCtx.Provider value={{ cfg, set }}>
     <div className="fixed inset-0 z-50 flex items-center justify-center">
       <div className="absolute inset-0 bg-black/65 backdrop-blur-sm" onClick={onClose} />
       <div className="relative bg-gray-900 border border-gray-700/80 rounded-2xl w-[520px] max-h-[85vh] flex flex-col shadow-2xl shadow-black/70 animate-in fade-in zoom-in-95">
@@ -558,19 +580,24 @@ const ConfigModal: React.FC<ModalProps> = ({ node, onClose, onSave }) => {
           {node.tile_type === 'knowledge_base' && (<>
             <Section title="Vector Database">
             <Field
-              label="Vector DB Endpoint" k="vector_db_endpoint"
+              label="Endpoint" k="vector_db_endpoint"
               ph="https://xxxx-xxxx.aws.cloud.qdrant.io"
               hint="Your Qdrant Cloud cluster URL or any Qdrant-compatible endpoint."
             />
             <Field
-              label="Vector DB API Key" k="vector_db_api_key" type="password"
+              label="API Key" k="vector_db_api_key" type="password"
               ph="••••••••••••"
               hint="API key for authenticating with Qdrant Cloud."
             />
             <Field
-              label="Index / Collection Name" k="index_name"
-              ph="my-knowledge-base-v1"
-              hint='This name will be selectable in the "Create Tool" tab when adding a Knowledge Base.'
+              label="Collection Name" k="collection_name"
+              ph="my-knowledge-base"
+              hint="The Qdrant collection that holds your vectors. Create it once in Qdrant and reuse across runs."
+            />
+            <Field
+              label="Vector Name (named vector)" k="index_name"
+              ph="abstract-dense-vector"
+              hint='The named vector inside the collection (e.g. "abstract-dense-vector"). Must match what you defined when creating the collection. Selectable in "Create Tool" → Knowledge Base.'
             />
             </Section>
 
@@ -609,6 +636,7 @@ const ConfigModal: React.FC<ModalProps> = ({ node, onClose, onSave }) => {
         </div>
       </div>
     </div>
+    </ModalCtx.Provider>
   );
 };
 
@@ -630,6 +658,8 @@ const RecipeBuilder: React.FC = () => {
   const [runSidebarOpen, setRunSidebarOpen]   = useState(false);
   const [expandedRunId, setExpandedRunId]     = useState<string | null>(null);
   const [validIssues, setValidIssues]         = useState<{ errors: string[]; warnings: string[] } | null>(null);
+  const [preparingRun, setPreparingRun]       = useState(false);  // shows placeholder before real run arrives
+  const [datasetCollision, setDatasetCollision] = useState<{ datasetName: string; existingSource: string; newSource: string } | null>(null);
   // 'type'     → user picks recipe type
   // 'template' → user picks template vs empty canvas
   // null       → canvas active (editing)
@@ -698,11 +728,28 @@ const RecipeBuilder: React.FC = () => {
     pollRef.current = setInterval(async () => {
       try {
         const res = await recipesAPI.getRuns(id);
+        setPreparingRun(false);
         setRuns(res.data);
+        // Auto-expand the most-recent active run
+        const active = res.data.find(r => r.status === 'running' || r.status === 'pending');
+        if (active) setExpandedRunId(active.run_id);
+        // Surface dataset-collision warning if the backend flagged one
+        for (const run of res.data) {
+          const logs = (run.stage_logs as Array<Record<string, unknown>>) || [];
+          const collision = logs.find(l => l.dataset_name_collision === true);
+          if (collision) {
+            setDatasetCollision({
+              datasetName: String(collision.dataset_name ?? ''),
+              existingSource: String(collision.existing_source ?? ''),
+              newSource: String(collision.new_source ?? ''),
+            });
+            break;
+          }
+        }
         const stillActive = res.data.some(r => r.status === 'running' || r.status === 'pending');
         if (!stillActive) { clearInterval(pollRef.current!); pollRef.current = null; setRunning(false); }
       } catch { clearInterval(pollRef.current!); pollRef.current = null; }
-    }, 2500);
+    }, 1200);   // poll every 1.2 s for near-real-time feel
   };
 
   // ── Validation ────────────────────────────────────────────────────────────
@@ -808,14 +855,18 @@ const RecipeBuilder: React.FC = () => {
     setValidIssues(null);
     setRunning(true);
     setRunSidebarOpen(true);
+    setPreparingRun(true);   // show "Preparing run…" placeholder immediately
+    setDatasetCollision(null);
     try {
       const res = await recipesAPI.run(selectedId!);
       const newRun = res.data;
+      setPreparingRun(false);
       setRuns((p) => [newRun, ...p]);
       setExpandedRunId(newRun.run_id);
       setMsg('');
       startPolling(selectedId!);
     } catch {
+      setPreparingRun(false);
       setMsg('Failed to start run.');
       setRunning(false);
     }
@@ -1001,26 +1052,50 @@ const RecipeBuilder: React.FC = () => {
   const outPort = (n: RecipeNode) => ({ x: n.x + tileW(n), y: n.y + tileH(n) / 2 });
 
   // ── Stage-status helpers ──────────────────────────────────────────────────
+  // These are the stage names the backend executor actually emits.
+  // metadata_extraction is part of the 'dataset' stage in the executor.
   type StageStatus = 'pending' | 'running' | 'completed' | 'failed';
-  const KB_STAGES: TTile[] = ['data_source', 'dataset', 'data_processing', 'metadata_extraction', 'knowledge_base'];
+  const KB_STAGES: TTile[] = ['data_source', 'dataset', 'data_processing', 'knowledge_base'];
 
   const deriveStageStatus = (run: RecipeRun, stageType: string): { status: StageStatus; message?: string } => {
+    // Executor logs use { stage, status, details: { reason } } — NOT node_type/level/message
     const L = run.stage_logs as Array<Record<string, unknown>>;
-    const stageLogs = L.filter(l => l.node_type === stageType);
-    const errorLog  = stageLogs.find(l => l.level === 'error');
-    if (errorLog) return { status: 'failed', message: errorLog.message as string };
+
+    // Map tile_type → executor stage name (they match for KB pipeline)
+    const stageName = stageType; // e.g. 'data_source', 'dataset', etc.
+
+    // All logs for this stage (both started/ok and error entries)
+    const stageLogs = L.filter(l => l.stage === stageName);
+
+    // Check for an error entry
+    const errorLog = stageLogs.find(l => l.status === 'error');
+    if (errorLog) {
+      const details = errorLog.details as Record<string, unknown> | undefined;
+      const reason  = details?.reason as string | undefined;
+      return { status: 'failed', message: reason || String(errorLog.message ?? 'Unknown error') };
+    }
+
+    // Completed stage: has a log with status 'ok'
+    const hasOk = stageLogs.some(l => l.status === 'ok');
+    if (hasOk) return { status: 'completed' };
+
+    // Stage was started but not yet finished
+    const hasStarted = stageLogs.some(l => l.status === 'started');
+    if (hasStarted) return { status: 'running' };
+
+    // Nothing logged yet — check overall run and predecessor stages
     if (run.status === 'completed') return { status: 'completed' };
-    if (stageLogs.length > 0) {
+    if (run.status === 'failed') {
+      // If a later stage already logged, this one must have completed
       const idx = KB_STAGES.indexOf(stageType as TTile);
-      const laterHasLogs = KB_STAGES.slice(idx + 1).some(s => L.some(l => l.node_type === s));
-      return { status: laterHasLogs ? 'completed' : (run.status === 'running' ? 'running' : 'completed') };
+      const laterHasLogs = KB_STAGES.slice(idx + 1).some(s => L.some(l => l.stage === s));
+      return { status: laterHasLogs ? 'completed' : 'pending' };
     }
     if (run.status === 'running') {
       const idx = KB_STAGES.indexOf(stageType as TTile);
-      const prevAllDone = KB_STAGES.slice(0, idx).every(s => L.some(l => l.node_type === s));
+      const prevAllDone = KB_STAGES.slice(0, idx).every(s => L.some(l => l.stage === s && l.status === 'ok'));
       if (prevAllDone) return { status: 'running' };
     }
-    if (run.status === 'failed') return { status: 'pending' };
     return { status: 'pending' };
   };
 
@@ -1031,9 +1106,10 @@ const RecipeBuilder: React.FC = () => {
     return new Date(isoStr).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   };
 
-  const recipeDatasetName  = nodes.find(n => n.tile_type === 'dataset')?.config.dataset_name         as string | undefined;
-  const recipeIndexName    = nodes.find(n => n.tile_type === 'knowledge_base')?.config.index_name    as string | undefined;
-  const recipeEmbedding    = nodes.find(n => n.tile_type === 'knowledge_base')?.config.embedding_provider as string | undefined;
+  const recipeDatasetName    = nodes.find(n => n.tile_type === 'dataset')?.config.dataset_name           as string | undefined;
+  const recipeCollectionName = nodes.find(n => n.tile_type === 'knowledge_base')?.config.collection_name as string | undefined;
+  const recipeIndexName      = nodes.find(n => n.tile_type === 'knowledge_base')?.config.index_name      as string | undefined;
+  const recipeEmbedding      = nodes.find(n => n.tile_type === 'knowledge_base')?.config.embedding_provider as string | undefined;
 
   // ── Derived ───────────────────────────────────────────────────────────────
   const hexId  = selectedId ? selectedId.toString(16).padStart(8, '0').toUpperCase() : null;
@@ -1582,7 +1658,36 @@ const RecipeBuilder: React.FC = () => {
 
             {/* run list */}
             <div className="flex-1 overflow-y-auto p-3 space-y-2">
-              {runs.length === 0 ? (
+
+              {/* Dataset-collision warning banner */}
+              {datasetCollision && (
+                <div className="rounded-xl border border-amber-700/50 bg-amber-900/20 px-3 py-2.5 space-y-1">
+                  <div className="flex items-center gap-1.5">
+                    <AlertTriangle size={11} className="text-amber-400 flex-shrink-0" />
+                    <span className="text-[10px] font-semibold text-amber-300">Dataset source changed</span>
+                  </div>
+                  <p className="text-[9px] text-amber-400 leading-relaxed">
+                    <span className="font-mono text-amber-300">{datasetCollision.datasetName}</span> previously pointed to a different source. The existing record will be updated.
+                  </p>
+                  <button
+                    onClick={() => setDatasetCollision(null)}
+                    className="text-[9px] text-amber-600 hover:text-amber-400 underline mt-1"
+                  >Dismiss</button>
+                </div>
+              )}
+
+              {/* Preparing run placeholder — shown immediately when Run is pressed */}
+              {preparingRun && (
+                <div className="rounded-xl border border-amber-700/30 bg-amber-900/10 px-3 py-3 flex items-center gap-2.5">
+                  <Loader2 size={14} className="animate-spin text-amber-400 flex-shrink-0" />
+                  <div>
+                    <div className="text-[10px] font-semibold text-amber-300">Preparing run…</div>
+                    <div className="text-[9px] text-gray-500 mt-0.5">Queuing recipe for execution</div>
+                  </div>
+                </div>
+              )}
+
+              {!preparingRun && runs.length === 0 ? (
                 <div className="flex flex-col items-center justify-center h-32 text-center">
                   <ClipboardList size={22} className="text-gray-700 mb-2" />
                   <p className="text-xs text-gray-600">No runs yet.</p>
@@ -1624,8 +1729,9 @@ const RecipeBuilder: React.FC = () => {
                           {[
                             ['Run ID',   run.run_id],
                             ['Status',   run.status],
-                            ['Dataset',  (run.run_metadata?.dataset_name as string) || recipeDatasetName || '—'],
-                            ['Index',    (run.run_metadata?.index_name   as string) || recipeIndexName    || '—'],
+                            ['Dataset',     (run.run_metadata?.dataset_name     as string) || recipeDatasetName    || '—'],
+                            ['Collection',  (run.run_metadata?.collection_name  as string) || recipeCollectionName || '—'],
+                            ['Vector Name', (run.run_metadata?.index_name       as string) || recipeIndexName      || '—'],
                             ['Embeddings', (run.run_metadata?.embedding_provider as string) || recipeEmbedding || '—'],
                             ['Files',    (run.run_metadata?.file_count   as string | number) ?? '—'],
                             ['Started',  new Date(run.created_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })],
@@ -1637,22 +1743,26 @@ const RecipeBuilder: React.FC = () => {
                           ))}
                         </div>
 
-                        {/* stage pipeline */}
+                          {/* stage pipeline */}
                         <div>
                           <div className="text-[9px] font-bold text-gray-600 uppercase tracking-widest mb-2">Stage Pipeline</div>
-                          <div className="space-y-1">
+                          <div className="space-y-1.5">
                             {KB_STAGES.map((stageType, idx) => {
                               const sm   = TILE_META[stageType];
                               const { status: sStatus, message: sMsg } = deriveStageStatus(run, stageType);
-                              const isDP = stageType === 'data_processing';
+                              // dataset stage in executor covers OCR + metadata extraction
+                              const subtitle = stageType === 'dataset' ? 'OCR · Metadata extraction' : undefined;
                               return (
                                 <div key={stageType} className="relative">
                                   {/* connector line */}
                                   {idx < KB_STAGES.length - 1 && (
-                                    <div className="absolute left-[14px] top-[28px] w-px h-2 bg-gray-700/60 z-0" />
+                                    <div className="absolute left-[14px] top-[30px] w-px h-3 bg-gray-700/50 z-0" />
                                   )}
-                                  <div className={`relative z-10 flex items-start gap-2.5 px-2.5 py-1.5 rounded-lg transition ${
-                                    sStatus === 'running' ? 'bg-amber-500/8 border border-amber-500/20' : 'bg-transparent'
+                                  <div className={`relative z-10 flex items-start gap-2.5 px-2.5 py-2 rounded-lg border transition ${
+                                    sStatus === 'running'   ? 'bg-amber-500/8 border-amber-500/20'
+                                    : sStatus === 'failed'  ? 'bg-red-900/20 border-red-700/30'
+                                    : sStatus === 'completed' ? 'border-emerald-900/30 bg-emerald-900/5'
+                                    : 'border-transparent bg-transparent'
                                   }`}>
                                     {/* status icon */}
                                     <div className="flex-shrink-0 mt-0.5">
@@ -1665,28 +1775,33 @@ const RecipeBuilder: React.FC = () => {
                                     </div>
                                     <div className="flex-1 min-w-0">
                                       <div className="flex items-center gap-1.5">
-                                        <span style={{ color: sm.accent }} className="text-[9px]">
-                                          <sm.Icon size={9} />
-                                        </span>
-                                        <span className={`text-[10px] font-medium ${
-                                          sStatus === 'completed' ? 'text-gray-300'
+                                        <sm.Icon size={9} style={{ color: sm.accent }} />
+                                        <span className={`text-[10px] font-semibold ${
+                                          sStatus === 'completed' ? 'text-gray-200'
                                           : sStatus === 'running'   ? 'text-amber-300'
                                           : sStatus === 'failed'    ? 'text-red-300'
                                           : 'text-gray-600'
                                         }`}>
-                                          {sm.label}{isDP && <span className="text-[9px] ml-1 text-gray-700">(auto)</span>}
+                                          {sm.label}
                                         </span>
                                         {sStatus === 'running' && (
                                           <span className="text-[9px] text-amber-500 animate-pulse ml-auto">processing…</span>
                                         )}
                                         {sStatus === 'completed' && (
-                                          <span className="text-[9px] text-emerald-600 ml-auto">✓</span>
+                                          <span className="text-[9px] text-emerald-600 ml-auto font-mono">✓ done</span>
                                         )}
                                       </div>
-                                      {sMsg && (
-                                        <p className={`text-[9px] mt-0.5 font-mono leading-relaxed ${sStatus === 'failed' ? 'text-red-400' : 'text-gray-500'}`}>
-                                          {sMsg}
-                                        </p>
+                                      {subtitle && sStatus !== 'failed' && (
+                                        <p className="text-[9px] text-gray-600 mt-0.5">{subtitle}</p>
+                                      )}
+                                      {/* Error reason — shown prominently in a red callout */}
+                                      {sStatus === 'failed' && sMsg && (
+                                        <div className="mt-1.5 px-2 py-1.5 rounded-md bg-red-950/60 border border-red-700/40">
+                                          <p className="text-[9px] text-red-300 font-mono leading-relaxed break-words">{sMsg}</p>
+                                        </div>
+                                      )}
+                                      {sStatus === 'failed' && !sMsg && (
+                                        <p className="text-[9px] text-red-400 mt-0.5">Stage failed — check backend logs for details.</p>
                                       )}
                                     </div>
                                   </div>

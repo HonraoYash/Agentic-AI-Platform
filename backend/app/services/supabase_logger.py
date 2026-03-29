@@ -43,6 +43,42 @@ class SupabaseLogger:
         except Exception as exc:
             return False, str(exc)
 
+    def _upsert(self, table_name: str, payload: dict[str, Any], on_conflict: str = "") -> tuple[bool, str | None]:
+        """Insert or update a row. ``on_conflict`` names the unique column(s) for conflict resolution."""
+        if not self.enabled:
+            return False, "Supabase is not configured."
+        endpoint = f"{self.url}/rest/v1/{table_name}"
+        headers = dict(self._headers())
+        headers["Prefer"] = f"resolution=merge-duplicates,return=minimal"
+        if on_conflict:
+            endpoint += f"?on_conflict={on_conflict}"
+        try:
+            with httpx.Client(timeout=20.0) as client:
+                response = client.post(endpoint, headers=headers, json=payload)
+                if response.status_code >= 300:
+                    return False, response.text
+            return True, None
+        except Exception as exc:
+            return False, str(exc)
+
+    def _fetch(self, table_name: str, filters: dict[str, str]) -> tuple[list[dict[str, Any]], str | None]:
+        """Fetch rows from a PostgREST table using eq filters."""
+        if not self.enabled:
+            return [], "Supabase is not configured."
+        endpoint = f"{self.url}/rest/v1/{table_name}"
+        params = {k: f"eq.{v}" for k, v in filters.items()}
+        headers = dict(self._headers())
+        headers["Prefer"] = "return=representation"
+        headers["Accept"] = "application/json"
+        try:
+            with httpx.Client(timeout=20.0) as client:
+                response = client.get(endpoint, headers=headers, params=params)
+                if response.status_code >= 300:
+                    return [], response.text
+                return response.json(), None
+        except Exception as exc:
+            return [], str(exc)
+
     @staticmethod
     def _utc_now() -> str:
         return datetime.now(timezone.utc).isoformat()
@@ -139,4 +175,45 @@ class SupabaseLogger:
                 "metadata_json": metadata_json,
                 "created_at": self._utc_now(),
             },
+        )
+
+    # ── Dataset registry ────────────────────────────────────────────────────
+
+    def fetch_dataset_by_name(self, dataset_name: str) -> dict[str, Any] | None:
+        """Return the most recent dataset record with this name, or None."""
+        rows, _ = self._fetch("recipe_datasets", {"dataset_name": dataset_name})
+        return rows[0] if rows else None
+
+    def store_dataset(
+        self,
+        dataset_key: str,
+        dataset_name: str,
+        run_id: str,
+        recipe_id: int,
+        source_type: str,
+        source_link: str,
+        file_count: int,
+        collection_name: str,
+        vector_name: str,
+    ) -> tuple[bool, str | None]:
+        """
+        Upsert a dataset record keyed on ``dataset_name``.
+        Duplicate names update the existing row (source may have changed).
+        """
+        return self._upsert(
+            "recipe_datasets",
+            {
+                "dataset_key": dataset_key,
+                "dataset_name": dataset_name,
+                "run_id": run_id,
+                "recipe_id": recipe_id,
+                "source_type": source_type,
+                "source_link": source_link,
+                "file_count": file_count,
+                "collection_name": collection_name,
+                "vector_name": vector_name,
+                "updated_at": self._utc_now(),
+                "created_at": self._utc_now(),
+            },
+            on_conflict="dataset_name",
         )
