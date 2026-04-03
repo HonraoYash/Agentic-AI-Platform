@@ -12,8 +12,8 @@
  */
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Plus, Play, Save, Database, Cloud, Cpu, BookOpen, Sparkles, X, Hash,
-  ChevronDown, AlertTriangle, CheckCircle2, Loader2, ClipboardList,
+  Plus, Play, Save, Database, Cloud, Cpu, BookOpen, X, Hash,
+  ChevronDown, AlertTriangle, CheckCircle2, Loader2, ClipboardList, Square, Layers,
 } from 'lucide-react';
 import type { Recipe, RecipeEdge, RecipeNode, RecipeRun } from '../types';
 import { recipesAPI } from '../services/api';
@@ -25,7 +25,7 @@ const TWs = 128;  // small (data_processing) tile width
 const THs = 44;   // small tile height
 const PR  = 7;    // port radius
 
-type TTile = 'data_source' | 'dataset' | 'data_processing' | 'metadata_extraction' | 'knowledge_base';
+type TTile = 'data_source' | 'dataset' | 'data_processing' | 'embedding' | 'knowledge_base';
 
 // ── Per-tile visual config ────────────────────────────────────────────────────
 const TILE_META: Record<TTile, {
@@ -51,39 +51,39 @@ const TILE_META: Record<TTile, {
     accent: '#fbbf24', bg: 'rgba(28,25,23,.94)', border: '#d97706',
     sub: (c) => c.ocr_mode === 'endpoint' ? 'Custom OCR' : 'PyMuPDF',
   },
-  metadata_extraction: {
-    label: 'Metadata Extraction', Icon: Sparkles,
+  embedding: {
+    label: 'Embedding', Icon: Layers,
     accent: '#22d3ee', bg: 'rgba(6,24,32,.94)', border: '#0e7490',
-    sub: (c) => c.metadata_model ? `${String(c.metadata_model).split('-')[0]} · Extract` : 'Configure extraction',
+    sub: (c) => (c.embedding_model_id ? String(c.embedding_model_id).replace(/_/g, ' ') : 'Select model'),
   },
   knowledge_base: {
     label: 'Knowledge Base', Icon: BookOpen,
     accent: '#f472b6', bg: 'rgba(31,10,26,.94)', border: '#be185d',
-    sub: (c) => c.collection_name ? `${String(c.collection_name)} / ${String(c.index_name || '…')}` : 'Configure KB',
+    sub: (c) => c.index_name ? `Index: ${String(c.index_name)}` : 'Set index name',
   },
 };
 
 // data_processing is intentionally excluded — it auto-spawns when Dataset is connected to another tile
 const PALETTE: { tile_type: TTile; label: string }[] = [
-  { tile_type: 'data_source',         label: 'Data Source' },
-  { tile_type: 'dataset',             label: 'Dataset' },
-  { tile_type: 'metadata_extraction', label: 'Metadata Extraction' },
-  { tile_type: 'knowledge_base',      label: 'Knowledge Base' },
+  { tile_type: 'data_source',   label: 'Data Source' },
+  { tile_type: 'dataset',       label: 'Dataset' },
+  { tile_type: 'embedding',     label: 'Embedding' },
+  { tile_type: 'knowledge_base', label: 'Knowledge Base' },
 ];
 
 // ── Default Knowledge-Base template ──────────────────────────────────────────
 const mkTemplate = (): { nodes: RecipeNode[]; edges: RecipeEdge[] } => {
   const ids = [0, 1, 2, 3, 4].map(() => `node_${crypto.randomUUID()}`);
-  const gap  = TW + 90;       // gap between normal tiles
-  const gapS = TWs + 60;      // smaller gap after the small DP tile
-  const dpY  = 180 + Math.round((TH - THs) / 2); // vertically centred with normal tiles
+  const gap  = TW + 90;
+  const gapS = TWs + 60;
+  const dpY  = 180 + Math.round((TH - THs) / 2);
   return {
     nodes: [
-      { id: ids[0], tile_type: 'data_source',         label: 'Data Source',         x: 60,                        y: 180,  config: { source_type: 'google_drive', drive_folder_link: '' } },
-      { id: ids[1], tile_type: 'dataset',              label: 'Dataset',             x: 60 + gap,                  y: 180,  config: { dataset_name: '' } },
-      { id: ids[2], tile_type: 'data_processing',      label: 'Data Processing',     x: 60 + gap * 2,              y: dpY,  config: { ocr_mode: 'pymupdf', ocr_endpoint: '', enable_chunking: false, chunk_size: 2000 } },
-      { id: ids[3], tile_type: 'metadata_extraction',  label: 'Metadata Extraction', x: 60 + gap * 2 + gapS,       y: 180,  config: { metadata_model: 'gemini-2.5-flash', metadata_schema_json: '', metadata_system_prompt: '' } },
-      { id: ids[4], tile_type: 'knowledge_base',       label: 'Knowledge Base',      x: 60 + gap * 3 + gapS,       y: 180,  config: { vector_db_endpoint: '', vector_db_api_key: '', collection_name: '', index_name: '', embedding_provider: 'ollama', embedding_model: '' } },
+      { id: ids[0], tile_type: 'data_source',    label: 'Data Source',     x: 60,                  y: 180, config: { source_type: 'google_drive', drive_folder_link: '' } },
+      { id: ids[1], tile_type: 'dataset',        label: 'Dataset',         x: 60 + gap,            y: 180, config: { dataset_name: '', chunk_token_limit: 512 } },
+      { id: ids[2], tile_type: 'data_processing', label: 'Data Processing', x: 60 + gap * 2,       y: dpY, config: { ocr_mode: 'pymupdf', ocr_endpoint: '' } },
+      { id: ids[3], tile_type: 'embedding',      label: 'Embedding',       x: 60 + gap * 2 + gapS, y: 180, config: { embedding_model_id: 'google_text_embedding_005' } },
+      { id: ids[4], tile_type: 'knowledge_base', label: 'Knowledge Base', x: 60 + gap * 3 + gapS, y: 180, config: { index_name: '', overwrite_index: true } },
     ],
     edges: [
       { id: `edge_${crypto.randomUUID()}`, source: ids[0], target: ids[1] },
@@ -197,34 +197,25 @@ const ConfigModal: React.FC<ModalProps> = ({ node, onClose, onSave }) => {
   // Data Source — test connection state
   const [testStatus, setTestStatus] = useState<TestStatus>({ state: 'idle' });
 
-  // Metadata Extraction — JSON schema file upload
-  const jsonFileRef = useRef<HTMLInputElement>(null);
-  const [jsonParseError, setJsonParseError] = useState<string | null>(null);
+  const [embModelOpts, setEmbModelOpts] = useState<{ v: string; l: string }[]>([]);
 
-  const handleJsonFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      const text = ev.target?.result as string;
+  React.useEffect(() => {
+    if (node.tile_type !== 'embedding') return;
+    void (async () => {
       try {
-        const parsed = JSON.parse(text);
-        set('metadata_schema_json', JSON.stringify(parsed, null, 2));
-        setJsonParseError(null);
+        const res = await recipesAPI.getEmbeddingModels();
+        const models = res.data?.models ?? [];
+        setEmbModelOpts(
+          models.map((m) => ({ v: m.id, l: m.label })),
+        );
       } catch {
-        setJsonParseError('Invalid JSON file — could not parse it.');
+        setEmbModelOpts([
+          { v: 'google_text_embedding_005', l: 'Google — text-embedding-005 (recommended)' },
+          { v: 'hf_clip_vit_b32', l: 'Hugging Face — CLIP ViT-B-32 (text)' },
+        ]);
       }
-    };
-    reader.readAsText(file);
-    e.target.value = '';
-  };
-
-  const validateSchemaJson = (value: string) => {
-    set('metadata_schema_json', value);
-    if (!value.trim()) { setJsonParseError(null); return; }
-    try { JSON.parse(value); setJsonParseError(null); }
-    catch { setJsonParseError('Invalid JSON syntax.'); }
-  };
+    })();
+  }, [node.tile_type, node.id]);
 
   const runTestConnection = async () => {
     const url   = String(cfg.drive_folder_link ?? '').trim();
@@ -462,12 +453,16 @@ const ConfigModal: React.FC<ModalProps> = ({ node, onClose, onSave }) => {
             </div>
           )}
 
-          {node.tile_type === 'dataset' && (
+          {node.tile_type === 'dataset' && (<>
             <Field
               label="Dataset Name" k="dataset_name" ph="my-knowledge-base"
               hint="A unique name for this document collection. Shown on the tile after saving."
             />
-          )}
+            <Field
+              label="Chunk size (tokens)" k="chunk_token_limit" type="number" ph="512"
+              hint="OCR text is split into chunks of at most this many tokens (cl100k tokenizer) before embedding."
+            />
+          </>)}
 
           {node.tile_type === 'data_processing' && (<>
             {/* ── OCR / Text Extraction ──────────────────────────────────── */}
@@ -475,149 +470,77 @@ const ConfigModal: React.FC<ModalProps> = ({ node, onClose, onSave }) => {
               <Sel
                 label="OCR Engine" k="ocr_mode"
                 opts={[
-                  { v: 'pymupdf',  l: 'PyMuPDF (fast, open-source, no API needed)' },
-                  { v: 'endpoint', l: 'Custom OCR Endpoint' },
+                  { v: 'pymupdf',  l: 'PyMuPDF + Tesseract for scanned PDFs (recommended)' },
+                  { v: 'endpoint', l: 'Custom OCR Endpoint only' },
                 ]}
+              />
+              <p className="text-[10px] text-gray-500 leading-relaxed">
+                Scanned PDFs need the <span className="text-gray-400">tesseract</span> binary on the machine that runs the API.
+                <span className="text-gray-400"> macOS:</span>{' '}
+                <code className="text-gray-500">brew install tesseract</code>
+                {' '}(optional <code className="text-gray-500">brew install tesseract-lang</code>).
+                <span className="text-gray-400"> Linux (Debian/Ubuntu):</span>{' '}
+                <code className="text-gray-500">sudo apt-get install -y tesseract-ocr</code>
+                {' '}— not for Mac; <code className="text-gray-500">apt-get</code> is not a zsh command on macOS.
+                Optional: OCR URL below if local Tesseract is unavailable (e.g. some cloud hosts).
+              </p>
+              <Field
+                label="OCR Endpoint URL (optional fallback)"
+                k="ocr_endpoint"
+                ph="https://your-ocr-service/extract"
+                hint="Used when native PDF text and local Tesseract OCR are empty. Leave blank if you only use local Tesseract."
               />
               {String(cfg.ocr_mode ?? 'pymupdf') === 'endpoint' && (
-                <Field label="OCR Endpoint URL" k="ocr_endpoint" ph="https://api.ocr-service.com/extract" />
+                <p className="text-[10px] text-amber-200/80">Primary extraction is your endpoint only (no local PDF text / Tesseract first).</p>
               )}
             </Section>
-
-            {/* ── Chunking ───────────────────────────────────────────────── */}
-            <Section title="Chunking">
-              <Toggle
-                label="Split large documents into chunks"
-                k="enable_chunking"
-                hint="Recommended when OCR text exceeds ~4 000 characters."
-              />
-              {!!cfg.enable_chunking && (
-                <Field
-                  label="Chunk size (characters)" k="chunk_size" type="number" ph="2000"
-                  hint="Overlap between chunks is 10 % of chunk size."
-                />
-              )}
-            </Section>
+            <p className="text-[10px] text-gray-500 leading-relaxed">
+              Stores one row per document in Supabase <code className="text-gray-400">public.recipe_run_artifacts</code> (<code className="text-gray-500">artifact_type=ocr</code>) with OCR text and token-based chunks.
+            </p>
           </>)}
 
-          {/* ── Metadata Extraction tile ─────────────────────────────────── */}
-          {node.tile_type === 'metadata_extraction' && (<>
-            <Section title="LLM Model">
+          {node.tile_type === 'embedding' && (<>
+            <Section title="Embedding model">
+              <p className="text-[10px] text-gray-500 mb-2 leading-relaxed">
+                Reads OCR rows from <code className="text-gray-400">recipe_run_artifacts</code>, embeds each chunk, and upserts rows with <code className="text-gray-500">artifact_type=embeddings</code>.
+              </p>
               <Sel
-                label="Model" k="metadata_model"
-                opts={[
-                  { v: 'gemini-2.5-flash', l: 'Gemini 2.5 Flash (Google)' },
-                  { v: 'gemini-2.0-pro',   l: 'Gemini 2.0 Pro (Google)' },
-                  { v: 'gpt-4o',           l: 'GPT-4o (OpenAI)' },
-                  { v: 'claude-3-5-sonnet',l: 'Claude 3.5 Sonnet (Anthropic)' },
-                ]}
-                hint="The LLM that reads OCR text and extracts structured metadata per document."
+                label="Model"
+                k="embedding_model_id"
+                opts={embModelOpts.length ? embModelOpts : [{ v: 'google_text_embedding_005', l: 'Loading models…' }]}
+                hint="Configured on the server. For Hugging Face, set HUGGINGFACE_API_TOKEN in backend .env."
               />
-            </Section>
-
-            <Section title="System Prompt">
-              <div>
-                <textarea
-                  value={String(cfg.metadata_system_prompt ?? '')}
-                  onChange={(e) => set('metadata_system_prompt', e.target.value)}
-                  placeholder={`You are a precise document analyst. Extract the fields defined in the schema below.\n- "title": the document's full heading or title\n- "date": publication date in YYYY-MM-DD format\n- Return ONLY valid JSON — no markdown, no prose.`}
-                  rows={5}
-                  className="w-full bg-gray-800/80 border border-gray-700 rounded-lg px-3 py-2 text-sm text-gray-100 focus:outline-none focus:ring-1 focus:ring-indigo-500 placeholder-gray-600 font-mono resize-y leading-relaxed"
-                />
-                <p className="text-xs text-gray-500 mt-1">
-                  Tell the LLM what each JSON key means, where to find it in the document, and any formatting rules. This is sent as the system message before each document.
-                </p>
-              </div>
-            </Section>
-
-            <Section title="Metadata Schema (JSON)">
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-medium text-gray-400">Schema definition</label>
-                  <button
-                    type="button"
-                    onClick={() => jsonFileRef.current?.click()}
-                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium bg-gray-800 border border-gray-700 text-gray-300 hover:bg-gray-700 hover:border-gray-600 transition"
-                  >
-                    <svg className="w-3 h-3" viewBox="0 0 20 20" fill="currentColor">
-                      <path fillRule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zM6.293 6.707a1 1 0 010-1.414l3-3a1 1 0 011.414 0l3 3a1 1 0 01-1.414 1.414L11 5.414V13a1 1 0 11-2 0V5.414L7.707 6.707a1 1 0 01-1.414 0z" clipRule="evenodd"/>
-                    </svg>
-                    Upload .json
-                  </button>
-                  <input
-                    ref={jsonFileRef}
-                    type="file"
-                    accept=".json,application/json"
-                    className="hidden"
-                    onChange={handleJsonFileUpload}
-                  />
-                </div>
-                <textarea
-                  value={String(cfg.metadata_schema_json ?? '')}
-                  onChange={(e) => validateSchemaJson(e.target.value)}
-                  placeholder={'{\n  "fields": [\n    { "name": "title",  "type": "string" },\n    { "name": "date",   "type": "string" },\n    { "name": "author", "type": "string" }\n  ]\n}'}
-                  rows={7}
-                  className={`w-full bg-gray-800/80 border rounded-lg px-3 py-2 text-sm text-gray-100 focus:outline-none focus:ring-1 placeholder-gray-600 font-mono resize-y leading-relaxed transition ${
-                    jsonParseError ? 'border-red-600 focus:ring-red-500' : 'border-gray-700 focus:ring-indigo-500'
-                  }`}
-                />
-                {jsonParseError ? (
-                  <p className="text-xs text-red-400 mt-1 flex items-center gap-1">
-                    <svg className="w-3 h-3 flex-shrink-0" viewBox="0 0 20 20" fill="currentColor">
-                      <path fillRule="evenodd" d="M18 10A8 8 0 11 2 10a8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd"/>
-                    </svg>
-                    {jsonParseError}
-                  </p>
-                ) : (
-                  <p className="text-xs text-gray-500 mt-1">
-                    Define the fields you want extracted. Leave empty to let the model auto-detect entities. You can also upload a <code className="text-indigo-400">.json</code> file.
-                  </p>
-                )}
-              </div>
             </Section>
           </>)}
 
           {node.tile_type === 'knowledge_base' && (<>
-            <Section title="Vector Database">
-            <Field
-              label="Endpoint" k="vector_db_endpoint"
-              ph="https://xxxx-xxxx.aws.cloud.qdrant.io"
-              hint="Your Qdrant Cloud cluster URL or any Qdrant-compatible endpoint."
-            />
-            <Field
-              label="API Key" k="vector_db_api_key" type="password"
-              ph="••••••••••••"
-              hint="API key for authenticating with Qdrant Cloud."
-            />
-            <Field
-              label="Collection Name" k="collection_name"
-              ph="my-knowledge-base"
-              hint="The Qdrant collection that holds your vectors. Create it once in Qdrant and reuse across runs."
-            />
-            <Field
-              label="Vector Name (named vector)" k="index_name"
-              ph="abstract-dense-vector"
-              hint='The named vector inside the collection (e.g. "abstract-dense-vector"). Must match what you defined when creating the collection. Selectable in "Create Tool" → Knowledge Base.'
-            />
+            <Section title="Index">
+              {/* Informational banner */}
+              <div className="rounded-lg bg-blue-900/20 border border-blue-700/30 px-3 py-2.5 text-[10px] text-blue-300 leading-relaxed">
+                <span className="font-semibold text-blue-200">How indexes work:</span>{' '}
+                Each <em>Index Name</em> maps to a Qdrant collection in your platform's cluster.
+                The collection is auto-created if it doesn't exist.
+                Use the same index name across runs to accumulate embeddings, or a new name for a clean slate.
+                Qdrant credentials are configured once in the platform settings (<code className="text-blue-400">.env</code>).
+              </div>
+
+              <Field
+                label="Index Name" k="index_name"
+                ph="my-kb-v1"
+                hint='A unique name for this index (becomes the Qdrant collection name). Use the same name across recipe runs to reuse or update this index. Selectable later in "Create Tool → Knowledge Base".'
+              />
+              <Toggle
+                label="Overwrite index on re-run"
+                k="overwrite_index"
+                hint="If ON, the collection is deleted and recreated on each run — guarantees a clean index matching the latest extraction. If OFF, new embeddings are appended to existing ones (useful for incremental ingestion)."
+              />
             </Section>
 
-            <Section title="Embeddings">
-              <Sel
-                label="Embedding Provider" k="embedding_provider"
-                opts={[
-                  { v: 'ollama',  l: 'Ollama (local)' },
-                  { v: 'google',  l: 'Google Cloud (Vertex AI)' },
-                  { v: 'aws',     l: 'AWS Bedrock' },
-                  { v: 'openai',  l: 'OpenAI' },
-                ]}
-              />
-              <Field
-                label="Embedding Model" k="embedding_model"
-                ph="e.g. mxbai-embed-large, text-embedding-004"
-                hint="Leave blank to use the provider default."
-              />
-              <Toggle label="Store chunks in Supabase" k="persist_in_supabase" hint="Saves each chunk + embedding metadata for auditing." />
-            </Section>
+            <p className="text-[10px] text-gray-500 leading-relaxed">
+              Vectors and chunk text are loaded from Supabase <code className="text-gray-400">recipe_run_artifacts</code> (<code className="text-gray-500">embeddings</code>). Set{' '}
+              <span className="font-mono text-gray-400">QDRANT_URL</span> and{' '}
+              <span className="font-mono text-gray-400">QDRANT_API_KEY</span> in backend <span className="font-mono">.env</span>.
+            </p>
           </>)}
         </div>
 
@@ -660,6 +583,7 @@ const RecipeBuilder: React.FC = () => {
   const [validIssues, setValidIssues]         = useState<{ errors: string[]; warnings: string[] } | null>(null);
   const [preparingRun, setPreparingRun]       = useState(false);  // shows placeholder before real run arrives
   const [datasetCollision, setDatasetCollision] = useState<{ datasetName: string; existingSource: string; newSource: string } | null>(null);
+  const [nameError, setNameError]             = useState(false);  // inline error on the name field
   // 'type'     → user picks recipe type
   // 'template' → user picks template vs empty canvas
   // null       → canvas active (editing)
@@ -770,9 +694,11 @@ const RecipeBuilder: React.FC = () => {
       if (node.tile_type === 'dataset') {
         if (!(cfg.dataset_name as string)?.trim()) errors.push('Dataset: Dataset name is required.');
       }
+      if (node.tile_type === 'embedding') {
+        if (!(cfg.embedding_model_id as string)?.trim()) errors.push('Embedding: Choose an embedding model.');
+      }
       if (node.tile_type === 'knowledge_base') {
-        if (!(cfg.vector_db_endpoint as string)?.trim()) errors.push('Knowledge Base: Vector DB endpoint is required.');
-        if (!(cfg.index_name as string)?.trim()) errors.push('Knowledge Base: Index / collection name is required.');
+        if (!(cfg.index_name as string)?.trim()) errors.push('Knowledge Base: Index Name is required.');
       }
     }
 
@@ -787,28 +713,49 @@ const RecipeBuilder: React.FC = () => {
     if (!types.has('data_source')) warnings.push('No Data Source tile — pipeline has no input.');
     if (!types.has('knowledge_base')) warnings.push('No Knowledge Base tile — pipeline has no vector DB output.');
     if (!types.has('dataset')) warnings.push('No Dataset tile — documents will not be stored.');
+    if (!types.has('embedding')) warnings.push('No Embedding tile — add one between Data Processing and Knowledge Base.');
+    if (nodes.some((n) => n.tile_type === 'metadata_extraction')) {
+      errors.push('Remove the legacy Metadata Extraction tile and use Embedding instead.');
+    }
 
     return { errors, warnings };
   };
 
   const hydrateFromRecipe = (r: Recipe) => {
+    // Stop any active polling from the previous recipe
+    if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
     setSelectedId(r.id);
     setName(r.name);
     setDescription(r.description || '');
     setRecipeType((r.recipe_type as 'knowledge_base') || 'knowledge_base');
-    setNodes(r.nodes || []);
+    const migrated = (r.nodes || []).map((n) =>
+      n.tile_type === 'metadata_extraction'
+        ? { ...n, tile_type: 'embedding', label: 'Embedding', config: { embedding_model_id: 'google_text_embedding_005' } }
+        : n,
+    );
+    setNodes(migrated);
     setEdges(r.edges || []);
     setOnboardStep(null);
+    // Clear runs immediately so the previous recipe's runs aren't visible
+    setRuns([]);
+    setExpandedRunId(null);
+    setRunning(false);
+    setPreparingRun(false);
+    setDatasetCollision(null);
     void loadRuns(r.id);
   };
 
   const newRecipe = () => {
+    if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
     setSelectedId(null); setName(''); setDescription('');
     setRecipeType('knowledge_base');
     setNodes([]); setEdges([]); setRuns([]); setMsg('');
     setOnboardStep('type');
     setPan({ x: 0, y: 0 }); setZoom(1);
     setConnectFrom(null);
+    setNameError(false);
+    setRunning(false); setPreparingRun(false);
+    setExpandedRunId(null); setDatasetCollision(null);
   };
 
   const applyTemplate = (use: boolean) => {
@@ -820,7 +767,14 @@ const RecipeBuilder: React.FC = () => {
 
   // ── Save / Run ────────────────────────────────────────────────────────────
   const saveRecipe = async () => {
-    if (!name.trim()) { setMsg('Recipe name is required.'); return; }
+    if (!name.trim()) {
+      setNameError(true);
+      setMsg('');
+      // Scroll the left panel to the name field so the user sees the error
+      document.getElementById('recipe-name-input')?.focus();
+      return;
+    }
+    setNameError(false);
     const payload = {
       name: name.trim(), description: description.trim(),
       recipe_type: recipeType, use_default_template: false,
@@ -842,7 +796,20 @@ const RecipeBuilder: React.FC = () => {
   };
 
   const runRecipe = () => {
-    if (!selectedId) { setMsg('Save the recipe before running.'); return; }
+    if (!name.trim()) {
+      setNameError(true);
+      document.getElementById('recipe-name-input')?.focus();
+      return;
+    }
+    if (!selectedId) {
+      // Auto-save first if not yet saved
+      void saveRecipe().then(() => {
+        const issues = validateRecipe();
+        if (issues.errors.length > 0 || issues.warnings.length > 0) { setValidIssues(issues); return; }
+        void doRun();
+      });
+      return;
+    }
     const issues = validateRecipe();
     if (issues.errors.length > 0 || issues.warnings.length > 0) {
       setValidIssues(issues);
@@ -893,31 +860,102 @@ const RecipeBuilder: React.FC = () => {
 
     const srcNode = nodes.find((n) => n.id === src);
 
-    // When connecting a Dataset tile → auto-insert a small Data Processing tile
-    // between the Dataset and its target (if one isn't already connected to it).
+    // Dataset → auto-insert Data Processing, and if target is KB also insert Embedding.
     if (srcNode?.tile_type === 'dataset') {
       const alreadyHasDP = nodes.some(
-        (n) => n.tile_type === 'data_processing' && edges.some((e) => e.source === src && e.target === n.id)
+        (n) => n.tile_type === 'data_processing' && edges.some((e) => e.source === src && e.target === n.id),
       );
       if (!alreadyHasDP) {
         const dpId = `node_${crypto.randomUUID()}`;
         const tgtNode = nodes.find((n) => n.id === tgt);
-        // Position DP midway between Dataset and target, vertically centred with normal tiles
         const dpX = tgtNode
           ? Math.round((srcNode.x + TW + tgtNode.x) / 2 - TWs / 2)
           : srcNode.x + TW + 60;
         const dpY = srcNode.y + Math.round((TH - THs) / 2);
-        setNodes((p) => [...p, {
-          id: dpId, tile_type: 'data_processing', label: 'Data Processing',
-          x: dpX, y: dpY,
-          config: { ocr_mode: 'pymupdf', ocr_endpoint: '', enable_chunking: false, chunk_size: 2000 },
-        }]);
+
+        if (tgtNode?.tile_type === 'knowledge_base') {
+          const embId = `node_${crypto.randomUUID()}`;
+          const embX = Math.round((srcNode.x + TW + TWs + tgtNode.x) / 2 - TW / 2);
+          const embY = srcNode.y;
+          setNodes((p) => [
+            ...p,
+            {
+              id: dpId,
+              tile_type: 'data_processing',
+              label: 'Data Processing',
+              x: dpX,
+              y: dpY,
+              config: { ocr_mode: 'pymupdf', ocr_endpoint: '' },
+            },
+            {
+              id: embId,
+              tile_type: 'embedding',
+              label: 'Embedding',
+              x: embX,
+              y: embY,
+              config: { embedding_model_id: 'google_text_embedding_005' },
+            },
+          ]);
+          setEdges((p) => [
+            ...p,
+            { id: `edge_${crypto.randomUUID()}`, source: src, target: dpId },
+            { id: `edge_${crypto.randomUUID()}`, source: dpId, target: embId },
+            { id: `edge_${crypto.randomUUID()}`, source: embId, target: tgt },
+          ]);
+          return;
+        }
+
+        setNodes((p) => [
+          ...p,
+          {
+            id: dpId,
+            tile_type: 'data_processing',
+            label: 'Data Processing',
+            x: dpX,
+            y: dpY,
+            config: { ocr_mode: 'pymupdf', ocr_endpoint: '' },
+          },
+        ]);
         setEdges((p) => [
           ...p,
           { id: `edge_${crypto.randomUUID()}`, source: src, target: dpId },
           { id: `edge_${crypto.randomUUID()}`, source: dpId, target: tgt },
         ]);
-        return; // don't create a direct Dataset→target edge
+        return;
+      }
+    }
+
+    // Data Processing → Knowledge Base: insert Embedding if missing.
+    if (srcNode?.tile_type === 'data_processing') {
+      const tgtNode = nodes.find((n) => n.id === tgt);
+      if (tgtNode?.tile_type === 'knowledge_base') {
+        const hasEmb = nodes.some(
+          (n) =>
+            n.tile_type === 'embedding' &&
+            edges.some((e) => e.source === src && e.target === n.id),
+        );
+        if (!hasEmb) {
+          const embId = `node_${crypto.randomUUID()}`;
+          const embX = Math.round((srcNode.x + TWs + tgtNode.x) / 2 - TW / 2);
+          const embY = srcNode.y + Math.round((THs - TH) / 2);
+          setNodes((p) => [
+            ...p,
+            {
+              id: embId,
+              tile_type: 'embedding',
+              label: 'Embedding',
+              x: embX,
+              y: embY,
+              config: { embedding_model_id: 'google_text_embedding_005' },
+            },
+          ]);
+          setEdges((p) => [
+            ...p,
+            { id: `edge_${crypto.randomUUID()}`, source: src, target: embId },
+            { id: `edge_${crypto.randomUUID()}`, source: embId, target: tgt },
+          ]);
+          return;
+        }
       }
     }
 
@@ -1053,9 +1091,16 @@ const RecipeBuilder: React.FC = () => {
 
   // ── Stage-status helpers ──────────────────────────────────────────────────
   // These are the stage names the backend executor actually emits.
-  // metadata_extraction is part of the 'dataset' stage in the executor.
+  // Stage names match the backend executor (`embedding` reads/writes run artifact JSONs).
   type StageStatus = 'pending' | 'running' | 'completed' | 'failed';
-  const KB_STAGES: TTile[] = ['data_source', 'dataset', 'data_processing', 'knowledge_base'];
+  const KB_STAGES: TTile[] = ['data_source', 'dataset', 'data_processing', 'embedding', 'knowledge_base'];
+
+  const stageSubtitle = (stageType: string): string | undefined => {
+    if (stageType === 'dataset') return 'Drive download';
+    if (stageType === 'data_processing') return 'OCR · token chunks → JSON';
+    if (stageType === 'embedding') return 'Embed chunks → JSON';
+    return undefined;
+  };
 
   const deriveStageStatus = (run: RecipeRun, stageType: string): { status: StageStatus; message?: string } => {
     // Executor logs use { stage, status, details: { reason } } — NOT node_type/level/message
@@ -1066,6 +1111,12 @@ const RecipeBuilder: React.FC = () => {
 
     // All logs for this stage (both started/ok and error entries)
     const stageLogs = L.filter(l => l.stage === stageName);
+
+    // Cancelled stage
+    const cancelledLog = stageLogs.find(l => l.status === 'cancelled');
+    if (cancelledLog) {
+      return { status: 'failed', message: 'Cancelled by user.' };
+    }
 
     // Check for an error entry
     const errorLog = stageLogs.find(l => l.status === 'error');
@@ -1084,6 +1135,7 @@ const RecipeBuilder: React.FC = () => {
     if (hasStarted) return { status: 'running' };
 
     // Nothing logged yet — check overall run and predecessor stages
+    if (run.status === 'cancelled') return { status: 'pending' };  // not reached yet
     if (run.status === 'completed') return { status: 'completed' };
     if (run.status === 'failed') {
       // If a later stage already logged, this one must have completed
@@ -1091,10 +1143,15 @@ const RecipeBuilder: React.FC = () => {
       const laterHasLogs = KB_STAGES.slice(idx + 1).some(s => L.some(l => l.stage === s));
       return { status: laterHasLogs ? 'completed' : 'pending' };
     }
+    // Infer "running" for stages after the first only when all prior stages are done.
+    // IMPORTANT: idx === 0 must NOT use an empty slice — [].every(...) is always true in JS,
+    // which incorrectly showed "Data Source" as running during init / DB work before any log.
     if (run.status === 'running') {
       const idx = KB_STAGES.indexOf(stageType as TTile);
-      const prevAllDone = KB_STAGES.slice(0, idx).every(s => L.some(l => l.stage === s && l.status === 'ok'));
-      if (prevAllDone) return { status: 'running' };
+      if (idx > 0) {
+        const prevAllDone = KB_STAGES.slice(0, idx).every(s => L.some(l => l.stage === s && l.status === 'ok'));
+        if (prevAllDone) return { status: 'running' };
+      }
     }
     return { status: 'pending' };
   };
@@ -1106,10 +1163,10 @@ const RecipeBuilder: React.FC = () => {
     return new Date(isoStr).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   };
 
-  const recipeDatasetName    = nodes.find(n => n.tile_type === 'dataset')?.config.dataset_name           as string | undefined;
-  const recipeCollectionName = nodes.find(n => n.tile_type === 'knowledge_base')?.config.collection_name as string | undefined;
-  const recipeIndexName      = nodes.find(n => n.tile_type === 'knowledge_base')?.config.index_name      as string | undefined;
-  const recipeEmbedding      = nodes.find(n => n.tile_type === 'knowledge_base')?.config.embedding_provider as string | undefined;
+  const recipeDatasetName = nodes.find(n => n.tile_type === 'dataset')?.config.dataset_name as string | undefined;
+  const recipeIndexName   = nodes.find(n => n.tile_type === 'knowledge_base')?.config.index_name as string | undefined;
+  const recipeEmbeddingModelId = nodes.find((n) => n.tile_type === 'embedding')?.config.embedding_model_id as
+    string | undefined;
 
   // ── Derived ───────────────────────────────────────────────────────────────
   const hexId  = selectedId ? selectedId.toString(16).padStart(8, '0').toUpperCase() : null;
@@ -1183,14 +1240,26 @@ const RecipeBuilder: React.FC = () => {
               </select>
             </div>
 
-            {/* Name */}
+            {/* Name — required */}
             <div>
-              <label className="text-[10px] font-bold text-gray-600 uppercase tracking-widest">Name</label>
+              <div className="flex items-center justify-between">
+                <label className="text-[10px] font-bold text-gray-600 uppercase tracking-widest">
+                  Name <span className="text-red-500 normal-case font-normal">*</span>
+                </label>
+                {nameError && (
+                  <span className="text-[9px] text-red-400 font-medium">Required — enter a name to save</span>
+                )}
+              </div>
               <input
+                id="recipe-name-input"
                 value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="w-full mt-1 bg-gray-800 border border-gray-700/60 rounded-lg px-2.5 py-1.5 text-xs text-gray-200 focus:outline-none focus:ring-1 focus:ring-gray-600 placeholder-gray-600"
-                placeholder="My Knowledge Base"
+                onChange={(e) => { setName(e.target.value); if (e.target.value.trim()) setNameError(false); }}
+                className={`w-full mt-1 bg-gray-800 rounded-lg px-2.5 py-1.5 text-xs text-gray-200 focus:outline-none focus:ring-1 placeholder-gray-600 border transition ${
+                  nameError
+                    ? 'border-red-500/70 ring-1 ring-red-500/40 placeholder-red-900'
+                    : 'border-gray-700/60 focus:ring-gray-600'
+                }`}
+                placeholder={nameError ? 'Name is required ↑' : 'My Knowledge Base'}
               />
             </div>
 
@@ -1298,7 +1367,7 @@ const RecipeBuilder: React.FC = () => {
                     <div>
                       <div className="text-sm font-semibold text-gray-100 group-hover:text-white">Knowledge Base Recipe</div>
                       <div className="text-xs text-gray-500 mt-0.5 leading-relaxed">
-                        Ingest documents from Google Drive, run OCR & metadata extraction, generate embeddings, and push to a vector database (Qdrant).
+                        Ingest from Google Drive, write OCR+chunk JSONs per run, embed via the Embedding tile, then push vectors to Qdrant.
                       </div>
                     </div>
                   </button>
@@ -1344,7 +1413,7 @@ const RecipeBuilder: React.FC = () => {
                 <h3 className="font-semibold text-gray-100 mb-1">Start with a template?</h3>
                 <p className="text-sm text-gray-400 mb-5 leading-relaxed">
                   Load the pre-built pipeline:<br />
-                  <span className="text-gray-300 font-medium text-xs">Data Source → Dataset → Data Processing → Knowledge Base</span>
+                  <span className="text-gray-300 font-medium text-xs">Data Source → Dataset → Data Processing → Embedding → Knowledge Base</span>
                 </p>
                 <div className="flex gap-2">
                   <button
@@ -1695,17 +1764,31 @@ const RecipeBuilder: React.FC = () => {
                 </div>
               ) : runs.map((run) => {
                 const isExpanded = expandedRunId === run.run_id;
+                const isActive = run.status === 'running' || run.status === 'pending';
                 const statusColor = run.status === 'completed' ? 'text-emerald-400'
-                  : run.status === 'failed' ? 'text-red-400'
-                  : run.status === 'running' ? 'text-amber-400'
+                  : run.status === 'failed'    ? 'text-red-400'
+                  : run.status === 'cancelled' ? 'text-gray-500'
+                  : run.status === 'running'   ? 'text-amber-400'
                   : 'text-gray-500';
-                const statusDot   = run.status === 'completed' ? 'bg-emerald-400'
-                  : run.status === 'failed' ? 'bg-red-400'
-                  : run.status === 'running' ? 'bg-amber-400 animate-pulse'
-                  : 'bg-gray-600';
+                const statusDot = run.status === 'completed' ? 'bg-emerald-400'
+                  : run.status === 'failed'    ? 'bg-red-400'
+                  : run.status === 'cancelled' ? 'bg-gray-500'
+                  : run.status === 'running'   ? 'bg-amber-400 animate-pulse'
+                  : 'bg-gray-600 animate-pulse';
+
+                const cancelRun = async (e: React.MouseEvent) => {
+                  e.stopPropagation();
+                  try {
+                    await recipesAPI.cancelRun(selectedId!, run.run_id);
+                    // Optimistic update — polling will sync the real state
+                    setRuns(p => p.map(r => r.run_id === run.run_id ? { ...r, status: 'cancelled' } : r));
+                  } catch { /* ignore — polling will correct state */ }
+                };
 
                 return (
-                  <div key={run.run_id} className="rounded-xl border border-gray-700/60 bg-gray-800/40 overflow-hidden">
+                  <div key={run.run_id} className={`rounded-xl border overflow-hidden transition ${
+                    isActive ? 'border-amber-700/40 bg-amber-900/10' : 'border-gray-700/60 bg-gray-800/40'
+                  }`}>
                     {/* run header row */}
                     <button
                       className="w-full flex items-center gap-2.5 px-3 py-2.5 text-left hover:bg-gray-700/30 transition"
@@ -1717,6 +1800,16 @@ const RecipeBuilder: React.FC = () => {
                         <div className={`text-[9px] font-medium mt-0.5 capitalize ${statusColor}`}>{run.status}</div>
                       </div>
                       <span className="text-[9px] text-gray-600 flex-shrink-0">{formatRunTime(run.created_at)}</span>
+                      {/* Stop button — only shown for active runs */}
+                      {isActive && (
+                        <button
+                          title="Stop this run"
+                          onClick={cancelRun}
+                          className="ml-1 flex-shrink-0 p-0.5 rounded hover:bg-red-900/40 text-red-400 hover:text-red-300 transition"
+                        >
+                          <Square size={10} fill="currentColor" />
+                        </button>
+                      )}
                       <ChevronDown size={10} className={`text-gray-600 flex-shrink-0 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
                     </button>
 
@@ -1729,10 +1822,10 @@ const RecipeBuilder: React.FC = () => {
                           {[
                             ['Run ID',   run.run_id],
                             ['Status',   run.status],
-                            ['Dataset',     (run.run_metadata?.dataset_name     as string) || recipeDatasetName    || '—'],
-                            ['Collection',  (run.run_metadata?.collection_name  as string) || recipeCollectionName || '—'],
-                            ['Vector Name', (run.run_metadata?.index_name       as string) || recipeIndexName      || '—'],
-                            ['Embeddings', (run.run_metadata?.embedding_provider as string) || recipeEmbedding || '—'],
+                            ['Dataset', (run.run_metadata?.dataset_name as string) || recipeDatasetName || '—'],
+                            ['Qdrant index', (run.run_metadata?.index_name as string) || recipeIndexName || '—'],
+                            ['Embeddings', (run.run_metadata?.embedding_provider as string) || '—'],
+                            ['Embed model', (run.run_metadata?.embedding_model as string) || recipeEmbeddingModelId || '—'],
                             ['Files',    (run.run_metadata?.file_count   as string | number) ?? '—'],
                             ['Started',  new Date(run.created_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })],
                           ].map(([k, v]) => (
@@ -1750,8 +1843,7 @@ const RecipeBuilder: React.FC = () => {
                             {KB_STAGES.map((stageType, idx) => {
                               const sm   = TILE_META[stageType];
                               const { status: sStatus, message: sMsg } = deriveStageStatus(run, stageType);
-                              // dataset stage in executor covers OCR + metadata extraction
-                              const subtitle = stageType === 'dataset' ? 'OCR · Metadata extraction' : undefined;
+                              const subtitle = stageSubtitle(stageType);
                               return (
                                 <div key={stageType} className="relative">
                                   {/* connector line */}

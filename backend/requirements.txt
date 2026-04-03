@@ -37,3 +37,7 @@ resend==2.5.0
 # JWT decode for Supabase auth verification in FastAPI
 PyJWT==2.10.1
 cryptography==43.0.3
+tiktoken==0.8.0
+
+# Hugging Face Inference (replaces deprecated api-inference.huggingface.co HTTP calls)
+huggingface_hub>=0.27.0

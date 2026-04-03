@@ -1,12 +1,25 @@
 """Application configuration settings."""
-from pydantic_settings import BaseSettings
+from pathlib import Path
 from typing import Optional
+
+from pydantic import AliasChoices, Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Always load backend/.env regardless of shell cwd (uvicorn may start from repo root).
+_BACKEND_ROOT = Path(__file__).resolve().parents[2]
+_ENV_FILE = _BACKEND_ROOT / ".env"
 
 
 class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
-    
-    
+
+    model_config = SettingsConfigDict(
+        env_file=str(_ENV_FILE) if _ENV_FILE.is_file() else ".env",
+        env_file_encoding="utf-8",
+        case_sensitive=True,
+        extra="ignore",
+    )
+
     # API
     API_V1_PREFIX: str = "/api/v1"
     PROJECT_NAME: str = "Agentic Chatbot"
@@ -28,6 +41,16 @@ class Settings(BaseSettings):
     # Google AI (Gemini) - get key from https://aistudio.google.com/apikey
     GOOGLE_API_KEY: Optional[str] = None
 
+    # OpenAI (embeddings / chat)
+    OPENAI_API_KEY: Optional[str] = None
+
+    # HuggingFace Inference API — for CLIP and other embedding models
+    # https://huggingface.co/settings/tokens  (also accepts HF_TOKEN in .env)
+    HUGGINGFACE_API_TOKEN: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("HUGGINGFACE_API_TOKEN", "HF_TOKEN"),
+    )
+
     # AWS Bedrock
     AWS_REGION: str = "us-east-1"
     AWS_ACCESS_KEY_ID: Optional[str] = None
@@ -43,6 +66,7 @@ class Settings(BaseSettings):
     SUPABASE_TABLE_DOCUMENT_LOGS: str = "recipe_document_logs"
     SUPABASE_TABLE_OCR_DATA: str = "recipe_ocr_data"
     SUPABASE_TABLE_METADATA_DATA: str = "recipe_metadata_data"
+    SUPABASE_TABLE_RECIPE_RUN_ARTIFACTS: str = "recipe_run_artifacts"
 
     # Google Drive / Docs ingestion
     # Option A (recommended): path to a Google Service Account JSON key file.
@@ -53,9 +77,14 @@ class Settings(BaseSettings):
     #   publicly on the web; does NOT work for "Anyone with link" shared folders)
     GOOGLE_DRIVE_API_KEY: Optional[str] = None
 
-    # Qdrant
+    # Qdrant — platform-level cluster credentials (set once in .env, not per-recipe)
+    # QDRANT_URL     : REST endpoint of your cluster, e.g. https://xxxx.qdrant.io:6333
+    # QDRANT_API_KEY : Data-plane API key for reading/writing vectors
+    # QDRANT_CLOUD_API_KEY : Cloud Management Key — used to create/manage clusters
+    #                        programmatically (future: auto-provisioning)
     QDRANT_URL: Optional[str] = None
     QDRANT_API_KEY: Optional[str] = None
+    QDRANT_CLOUD_API_KEY: Optional[str] = None
 
     # Email (Resend — https://resend.com)
     RESEND_API_KEY: Optional[str] = None
@@ -72,10 +101,6 @@ class Settings(BaseSettings):
     # NOTE: Encode special chars in the password, e.g. '@' → '%40'.
     # Set this in backend/.env — never hard-code credentials here.
     SUPABASE_DB_URL: str = ""
-    
-    class Config:
-        env_file = ".env"
-        case_sensitive = True
 
 
 settings = Settings()

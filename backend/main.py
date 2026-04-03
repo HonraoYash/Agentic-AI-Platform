@@ -1,5 +1,9 @@
 """FastAPI application entry point."""
 import logging
+import os
+import shutil
+
+from app.platform_paths import ensure_tesseract_on_path
 from fastapi import FastAPI, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -16,6 +20,20 @@ from app.models import database_models  # noqa: F401 — side-effect import
 from app.models import workspace_models  # noqa: F401 — side-effect import
 
 logger = logging.getLogger(__name__)
+
+_tess = ensure_tesseract_on_path()
+if _tess:
+    _td = os.environ.get("TESSDATA_PREFIX")
+    logger.info(
+        "Tesseract available for PDF OCR: %s (TESSDATA_PREFIX=%s)",
+        _tess,
+        _td or "(unset — eng.traineddata must be on default search path)",
+    )
+else:
+    logger.warning(
+        "Tesseract not found — scanned PDFs will stay empty unless you install it "
+        "(brew install tesseract) or use an OCR Endpoint URL on the Data Processing tile."
+    )
 
 # ---------------------------------------------------------------------------
 # Database table initialisation
