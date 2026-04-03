@@ -184,8 +184,11 @@ export const chatAPI = {
 // Recipes API
 export const recipesAPI = {
   getTypes: () => api.get('/recipes/types'),
-  getEmbeddingModels: (): Promise<AxiosResponse<{ models: { id: string; label: string; provider: string; model: string }[] }>> =>
-    api.get('/recipes/embedding-models'),
+  getEmbeddingModels: (): Promise<
+    AxiosResponse<{
+      models: { id: string; label: string; provider: string; model: string; embedding_dim?: number }[];
+    }>
+  > => api.get('/recipes/embedding-models'),
   getAll: (): Promise<AxiosResponse<Recipe[]>> => api.get('/recipes/'),
   getById: (id: number): Promise<AxiosResponse<Recipe>> => api.get(`/recipes/${id}`),
   create: (data: {

@@ -29,6 +29,8 @@ class QdrantService:
         # Google Vertex AI / Gemini
         "text-embedding-004": 768,
         "text-embedding-005": 768,
+        "gemini-embedding-001": 768,
+        "gemini-embedding-2-preview": 768,
         "textembedding-gecko@003": 768,
         "textembedding-gecko@002": 768,
         # OpenAI
@@ -116,6 +118,39 @@ class QdrantService:
             return False, str(exc)
 
     @staticmethod
+    def get_collection_vector_size(
+        collection_name: str,
+        endpoint: str | None = None,
+        api_key: str | None = None,
+    ) -> tuple[int | None, str | None]:
+        """Return the dense vector size for a collection, or (None, err)."""
+        base, key = QdrantService._base_and_key(endpoint, api_key)
+        if not base:
+            return None, "Qdrant endpoint is not configured."
+        url = f"{base}/collections/{collection_name}"
+        try:
+            with httpx.Client(timeout=20.0) as c:
+                r = c.get(url, headers=QdrantService._headers(key))
+                if r.status_code == 404:
+                    return None, None
+                if r.status_code != 200:
+                    return None, f"HTTP {r.status_code}: {r.text}"
+                data = r.json()
+            params = (data.get("result") or {}).get("config", {}).get("params", {})
+            vectors = params.get("vectors")
+            if vectors is None:
+                return None, "Collection has no vectors config"
+            if isinstance(vectors, dict) and "size" in vectors:
+                return int(vectors["size"]), None
+            if isinstance(vectors, dict):
+                for spec in vectors.values():
+                    if isinstance(spec, dict) and "size" in spec:
+                        return int(spec["size"]), None
+            return None, "Could not parse vector size from collection config"
+        except Exception as exc:
+            return None, str(exc)
+
+    @staticmethod
     def delete_collection(
         collection_name: str,
         endpoint: str | None = None,
@@ -159,7 +194,18 @@ class QdrantService:
         if err:
             return False, err
         if exists:
-            return True, None   # already there — reuse as-is
+            existing_sz, sz_err = QdrantService.get_collection_vector_size(
+                collection_name, endpoint, api_key
+            )
+            if sz_err:
+                return False, sz_err
+            if existing_sz is not None and existing_sz != vector_size:
+                return False, (
+                    f"Collection '{collection_name}' already exists with vector size {existing_sz}, "
+                    f"but this run uses {vector_size} dimensions. Turn ON 'Overwrite index on re-run' "
+                    f"on the Knowledge Base tile, pick an empty index name, or delete the collection in Qdrant."
+                )
+            return True, None   # same size (or could not read) — reuse
 
         return QdrantService.create_collection(
             collection_name, vector_size, distance, endpoint, api_key
@@ -228,7 +274,10 @@ class QdrantService:
                     elif r.status_code == 404:
                         hint = f" — Collection '{collection_name}' not found"
                     elif r.status_code == 400:
-                        hint = " — Bad request: check vector size matches collection config"
+                        hint = (
+                            " — Bad request: invalid point IDs must be UUID/int; "
+                            "or vector size must match the collection (enable overwrite on KB tile if you changed models)"
+                        )
                     return False, f"HTTP {r.status_code}{hint}: {r.text}"
             return True, None
         except Exception as exc:

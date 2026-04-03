@@ -54,6 +54,7 @@ const TILE_META: Record<TTile, {
   embedding: {
     label: 'Embedding', Icon: Layers,
     accent: '#22d3ee', bg: 'rgba(6,24,32,.94)', border: '#0e7490',
+    // Subline with vector size is filled in where the catalog is loaded (see canvas render).
     sub: (c) => (c.embedding_model_id ? String(c.embedding_model_id).replace(/_/g, ' ') : 'Select model'),
   },
   knowledge_base: {
@@ -82,7 +83,7 @@ const mkTemplate = (): { nodes: RecipeNode[]; edges: RecipeEdge[] } => {
       { id: ids[0], tile_type: 'data_source',    label: 'Data Source',     x: 60,                  y: 180, config: { source_type: 'google_drive', drive_folder_link: '' } },
       { id: ids[1], tile_type: 'dataset',        label: 'Dataset',         x: 60 + gap,            y: 180, config: { dataset_name: '', chunk_token_limit: 512 } },
       { id: ids[2], tile_type: 'data_processing', label: 'Data Processing', x: 60 + gap * 2,       y: dpY, config: { ocr_mode: 'pymupdf', ocr_endpoint: '' } },
-      { id: ids[3], tile_type: 'embedding',      label: 'Embedding',       x: 60 + gap * 2 + gapS, y: 180, config: { embedding_model_id: 'google_text_embedding_005' } },
+      { id: ids[3], tile_type: 'embedding',      label: 'Embedding',       x: 60 + gap * 2 + gapS, y: 180, config: { embedding_model_id: 'google_gemini_embedding_001' } },
       { id: ids[4], tile_type: 'knowledge_base', label: 'Knowledge Base', x: 60 + gap * 3 + gapS, y: 180, config: { index_name: '', overwrite_index: true } },
     ],
     edges: [
@@ -126,7 +127,7 @@ const Field = ({ label, k, ph, type = 'text', hint }: {
 };
 
 const Sel = ({ label, k, opts, hint }: {
-  label: string; k: string; opts: { v: string; l: string }[]; hint?: string;
+  label: string; k: string; opts: { v: string; l: string; dim?: number }[]; hint?: string;
 }) => {
   const { cfg, set } = React.useContext(ModalCtx);
   return (
@@ -197,7 +198,7 @@ const ConfigModal: React.FC<ModalProps> = ({ node, onClose, onSave }) => {
   // Data Source — test connection state
   const [testStatus, setTestStatus] = useState<TestStatus>({ state: 'idle' });
 
-  const [embModelOpts, setEmbModelOpts] = useState<{ v: string; l: string }[]>([]);
+  const [embModelOpts, setEmbModelOpts] = useState<{ v: string; l: string; dim?: number }[]>([]);
 
   React.useEffect(() => {
     if (node.tile_type !== 'embedding') return;
@@ -206,12 +207,17 @@ const ConfigModal: React.FC<ModalProps> = ({ node, onClose, onSave }) => {
         const res = await recipesAPI.getEmbeddingModels();
         const models = res.data?.models ?? [];
         setEmbModelOpts(
-          models.map((m) => ({ v: m.id, l: m.label })),
+          models.map((m) => {
+            const dim = typeof m.embedding_dim === 'number' ? m.embedding_dim : undefined;
+            const l =
+              dim != null ? `${m.label} · ${dim}-dim` : m.label;
+            return { v: m.id, l, dim };
+          }),
         );
       } catch {
         setEmbModelOpts([
-          { v: 'google_text_embedding_005', l: 'Google — text-embedding-005 (recommended)' },
-          { v: 'hf_clip_vit_b32', l: 'Hugging Face — CLIP ViT-B-32 (text)' },
+          { v: 'google_gemini_embedding_001', l: 'Google — gemini-embedding-001 (recommended) · 768-dim', dim: 768 },
+          { v: 'hf_clip_vit_b32', l: 'Hugging Face — CLIP ViT-B-32 (text) · 512-dim', dim: 512 },
         ]);
       }
     })();
@@ -503,11 +509,12 @@ const ConfigModal: React.FC<ModalProps> = ({ node, onClose, onSave }) => {
             <Section title="Embedding model">
               <p className="text-[10px] text-gray-500 mb-2 leading-relaxed">
                 Reads OCR rows from <code className="text-gray-400">recipe_run_artifacts</code>, embeds each chunk, and upserts rows with <code className="text-gray-500">artifact_type=embeddings</code>.
+                Each option lists the <span className="text-gray-400">vector size</span> (dimension) used for Qdrant indexes.
               </p>
               <Sel
                 label="Model"
                 k="embedding_model_id"
-                opts={embModelOpts.length ? embModelOpts : [{ v: 'google_text_embedding_005', l: 'Loading models…' }]}
+                opts={embModelOpts.length ? embModelOpts : [{ v: 'google_gemini_embedding_001', l: 'Loading models…' }]}
                 hint="Configured on the server. For Hugging Face, set HUGGINGFACE_API_TOKEN in backend .env."
               />
             </Section>
@@ -584,6 +591,9 @@ const RecipeBuilder: React.FC = () => {
   const [preparingRun, setPreparingRun]       = useState(false);  // shows placeholder before real run arrives
   const [datasetCollision, setDatasetCollision] = useState<{ datasetName: string; existingSource: string; newSource: string } | null>(null);
   const [nameError, setNameError]             = useState(false);  // inline error on the name field
+  /** Catalog vector sizes: recipe embedding_model_id → dim, API model id (e.g. gemini-embedding-001) → dim */
+  const [embeddingDimByModelId, setEmbeddingDimByModelId] = useState<Record<string, number>>({});
+  const [embeddingDimByApiModel, setEmbeddingDimByApiModel] = useState<Record<string, number>>({});
   // 'type'     → user picks recipe type
   // 'template' → user picks template vs empty canvas
   // null       → canvas active (editing)
@@ -626,6 +636,47 @@ const RecipeBuilder: React.FC = () => {
 
   // ── Load recipes on mount ─────────────────────────────────────────────────
   useEffect(() => { void loadRecipes(); }, []);
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await recipesAPI.getEmbeddingModels();
+        const models = res.data?.models ?? [];
+        const byId: Record<string, number> = {};
+        const byApi: Record<string, number> = {};
+        for (const m of models) {
+          if (typeof m.embedding_dim !== 'number') continue;
+          byId[m.id] = m.embedding_dim;
+          byApi[m.model] = m.embedding_dim;
+        }
+        const gemDim = byId.google_gemini_embedding_001;
+        if (gemDim != null) {
+          if (byId.google_text_embedding_004 == null) byId.google_text_embedding_004 = gemDim;
+          if (byId.google_text_embedding_005 == null) byId.google_text_embedding_005 = gemDim;
+        }
+        const gemApi = byApi['gemini-embedding-001'];
+        if (gemApi != null) {
+          if (byApi['text-embedding-004'] == null) byApi['text-embedding-004'] = gemApi;
+          if (byApi['text-embedding-005'] == null) byApi['text-embedding-005'] = gemApi;
+        }
+        setEmbeddingDimByModelId(byId);
+        setEmbeddingDimByApiModel(byApi);
+      } catch {
+        setEmbeddingDimByModelId({
+          google_gemini_embedding_001: 768,
+          google_text_embedding_004: 768,
+          google_text_embedding_005: 768,
+          hf_clip_vit_b32: 512,
+        });
+        setEmbeddingDimByApiModel({
+          'gemini-embedding-001': 768,
+          'text-embedding-005': 768,
+          'text-embedding-004': 768,
+          'sentence-transformers/clip-ViT-B-32': 512,
+        });
+      }
+    })();
+  }, []);
 
   const loadRecipes = async () => {
     try {
@@ -730,7 +781,7 @@ const RecipeBuilder: React.FC = () => {
     setRecipeType((r.recipe_type as 'knowledge_base') || 'knowledge_base');
     const migrated = (r.nodes || []).map((n) =>
       n.tile_type === 'metadata_extraction'
-        ? { ...n, tile_type: 'embedding', label: 'Embedding', config: { embedding_model_id: 'google_text_embedding_005' } }
+        ? { ...n, tile_type: 'embedding', label: 'Embedding', config: { embedding_model_id: 'google_gemini_embedding_001' } }
         : n,
     );
     setNodes(migrated);
@@ -893,7 +944,7 @@ const RecipeBuilder: React.FC = () => {
               label: 'Embedding',
               x: embX,
               y: embY,
-              config: { embedding_model_id: 'google_text_embedding_005' },
+              config: { embedding_model_id: 'google_gemini_embedding_001' },
             },
           ]);
           setEdges((p) => [
@@ -946,7 +997,7 @@ const RecipeBuilder: React.FC = () => {
               label: 'Embedding',
               x: embX,
               y: embY,
-              config: { embedding_model_id: 'google_text_embedding_005' },
+              config: { embedding_model_id: 'google_gemini_embedding_001' },
             },
           ]);
           setEdges((p) => [
@@ -1095,10 +1146,21 @@ const RecipeBuilder: React.FC = () => {
   type StageStatus = 'pending' | 'running' | 'completed' | 'failed';
   const KB_STAGES: TTile[] = ['data_source', 'dataset', 'data_processing', 'embedding', 'knowledge_base'];
 
+  const recipeDatasetName = nodes.find(n => n.tile_type === 'dataset')?.config.dataset_name as string | undefined;
+  const recipeIndexName   = nodes.find(n => n.tile_type === 'knowledge_base')?.config.index_name as string | undefined;
+  const recipeEmbeddingModelId = nodes.find((n) => n.tile_type === 'embedding')?.config.embedding_model_id as
+    string | undefined;
+
   const stageSubtitle = (stageType: string): string | undefined => {
     if (stageType === 'dataset') return 'Drive download';
     if (stageType === 'data_processing') return 'OCR · token chunks → JSON';
-    if (stageType === 'embedding') return 'Embed chunks → JSON';
+    if (stageType === 'embedding') {
+      const id = recipeEmbeddingModelId;
+      const dim = id ? embeddingDimByModelId[id] : undefined;
+      return dim != null
+        ? `Embed chunks → JSON · ${dim}-dim vectors`
+        : 'Embed chunks → JSON';
+    }
     return undefined;
   };
 
@@ -1162,11 +1224,6 @@ const RecipeBuilder: React.FC = () => {
     if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
     return new Date(isoStr).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   };
-
-  const recipeDatasetName = nodes.find(n => n.tile_type === 'dataset')?.config.dataset_name as string | undefined;
-  const recipeIndexName   = nodes.find(n => n.tile_type === 'knowledge_base')?.config.index_name as string | undefined;
-  const recipeEmbeddingModelId = nodes.find((n) => n.tile_type === 'embedding')?.config.embedding_model_id as
-    string | undefined;
 
   // ── Derived ───────────────────────────────────────────────────────────────
   const hexId  = selectedId ? selectedId.toString(16).padStart(8, '0').toUpperCase() : null;
@@ -1655,7 +1712,14 @@ const RecipeBuilder: React.FC = () => {
                           </span>
                         </div>
                         <span style={{ fontSize: 10, color: '#6b7280', paddingLeft: 34, lineHeight: 1.3, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
-                          {m.sub(node.config)}
+                          {node.tile_type === 'embedding'
+                            ? (() => {
+                                const id = String(node.config.embedding_model_id ?? '');
+                                const dim = id ? embeddingDimByModelId[id] : undefined;
+                                const base = id ? id.replace(/_/g, ' ') : 'Select model';
+                                return dim != null ? `${base} · ${dim}-dim` : base;
+                              })()
+                            : m.sub(node.config)}
                         </span>
                       </div>
                     </div>
@@ -1825,7 +1889,18 @@ const RecipeBuilder: React.FC = () => {
                             ['Dataset', (run.run_metadata?.dataset_name as string) || recipeDatasetName || '—'],
                             ['Qdrant index', (run.run_metadata?.index_name as string) || recipeIndexName || '—'],
                             ['Embeddings', (run.run_metadata?.embedding_provider as string) || '—'],
-                            ['Embed model', (run.run_metadata?.embedding_model as string) || recipeEmbeddingModelId || '—'],
+                            [
+                              'Embed model',
+                              (() => {
+                                const apiModel = (run.run_metadata?.embedding_model as string) || '';
+                                const idFallback = recipeEmbeddingModelId || '';
+                                const dim =
+                                  (apiModel ? embeddingDimByApiModel[apiModel] : undefined) ??
+                                  (idFallback ? embeddingDimByModelId[idFallback] : undefined);
+                                const label = apiModel || idFallback || '—';
+                                return dim != null ? `${label} (${dim}-dim)` : label;
+                              })(),
+                            ],
                             ['Files',    (run.run_metadata?.file_count   as string | number) ?? '—'],
                             ['Started',  new Date(run.created_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })],
                           ].map(([k, v]) => (

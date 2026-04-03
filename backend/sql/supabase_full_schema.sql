@@ -136,7 +136,7 @@ create table if not exists public.dataset_items (
 
     -- Embedding stage
     embedding_status        text        not null default 'pending',   -- pending | processing | completed | failed
-    embedding_model         text,                                      -- e.g. text-embedding-005, nomic-embed-text
+    embedding_model         text,                                      -- e.g. gemini-embedding-001, nomic-embed-text
     chunk_count             integer,
     embedding_completed_at  timestamptz,
 

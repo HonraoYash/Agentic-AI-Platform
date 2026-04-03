@@ -3,24 +3,27 @@ from __future__ import annotations
 
 from typing import Any
 
-# id → provider + HF/OpenAI/Ollama model id
-# Note: text-embedding-004 was removed from the Generative Language v1beta API; use 005.
+# id → provider + API model id
+# Generative Language embedContent uses ids like gemini-embedding-001 (see models.list on your API key).
 _LEGACY_EMBEDDING_MODEL_ID: dict[str, str] = {
-    "google_text_embedding_004": "google_text_embedding_005",
+    "google_text_embedding_004": "google_gemini_embedding_001",
+    "google_text_embedding_005": "google_gemini_embedding_001",
 }
 
 EMBEDDING_MODELS: list[dict[str, Any]] = [
     {
-        "id": "google_text_embedding_005",
-        "label": "Google — text-embedding-005 (recommended)",
+        "id": "google_gemini_embedding_001",
+        "label": "Google — gemini-embedding-001 (recommended)",
         "provider": "google",
-        "model": "text-embedding-005",
+        "model": "gemini-embedding-001",
+        "embedding_dim": 768,
     },
     {
         "id": "hf_clip_vit_b32",
         "label": "Hugging Face — CLIP ViT-B-32 (text)",
         "provider": "huggingface",
         "model": "sentence-transformers/clip-ViT-B-32",
+        "embedding_dim": 512,
     },
 ]
 

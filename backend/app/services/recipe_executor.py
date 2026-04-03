@@ -7,6 +7,7 @@ import json
 import os
 import re
 import time
+import uuid
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,6 +33,9 @@ from app.services.recipe_run_artifacts import (
     store_ocr_document_payload,
 )
 from app.services.supabase_logger import SupabaseLogger
+
+# Namespace for deterministic Qdrant point IDs (UUID v5) per collection + chunk_id
+_QDRANT_POINT_ID_NS = uuid.UUID("8c2f2c8e-9b1d-5f4e-a7c6-1e2d3a4b5c6d")
 
 try:
     from langchain_google_genai import ChatGoogleGenerativeAI
@@ -622,13 +626,22 @@ class RecipeExecutor:
         return []
 
     @staticmethod
+    def _normalize_google_embedding_model_id(model_name: str | None) -> str:
+        """Map legacy names and strip ListModels-style `models/` prefix for embedContent URLs."""
+        raw = (model_name or "gemini-embedding-001").strip()
+        if raw.startswith("models/"):
+            raw = raw[len("models/") :]
+        legacy = {
+            "text-embedding-004": "gemini-embedding-001",
+            "text-embedding-005": "gemini-embedding-001",
+        }
+        return legacy.get(raw, raw)
+
+    @staticmethod
     def _embed_with_google(text: str, model_name: str) -> tuple[list[float], str | None]:
         if not settings.GOOGLE_API_KEY:
             return [], "GOOGLE_API_KEY is not set in backend/.env (required for Google embeddings)."
-        model = model_name or "text-embedding-005"
-        # v1beta retired text-embedding-004; callers may still pass the old id
-        if model == "text-embedding-004":
-            model = "text-embedding-005"
+        model = RecipeExecutor._normalize_google_embedding_model_id(model_name or "gemini-embedding-001")
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:embedContent"
         params = {"key": settings.GOOGLE_API_KEY}
         body = {"content": {"parts": [{"text": text}]}}
@@ -804,11 +817,11 @@ class RecipeExecutor:
             or processing_cfg.get("embedding_model")
             or ""
         ).strip()
-        if model == "text-embedding-004":
-            model = "text-embedding-005"
+        if model in ("text-embedding-004", "text-embedding-005"):
+            model = "gemini-embedding-001"
         if not model:
             if prov == "google":
-                model = "text-embedding-005"
+                model = "gemini-embedding-001"
             elif prov in ("huggingface", "hf"):
                 model = "sentence-transformers/clip-ViT-B-32"
             elif prov == "openai":
@@ -1541,6 +1554,8 @@ class RecipeExecutor:
             self.db.refresh(run)
             return run
 
+        qdrant_index_name = str(kb_cfg.get("index_name") or "").strip()
+
         vector_points: list[dict[str, Any]] = []
         for emb_raw in emb_payloads:
             if not emb_raw:
@@ -1558,7 +1573,10 @@ class RecipeExecutor:
                     continue
                 ctext = str(ch.get("text") or "")
                 cid = str(ch.get("chunk_id") or f"{doc_id}_{idx}")
-                point_id = token_hex(12)
+                # Qdrant accepts only unsigned int or UUID string — not 24-char hex ObjectIds
+                point_id = str(
+                    uuid.uuid5(_QDRANT_POINT_ID_NS, f"{qdrant_index_name}:{cid}")
+                )
                 vector_points.append(
                     {
                         "id": point_id,
@@ -1600,7 +1618,7 @@ class RecipeExecutor:
         # Credentials come from platform-level .env — users only provide the index name.
         qdrant_endpoint = (settings.QDRANT_URL or "").strip()
         qdrant_api_key  = (settings.QDRANT_API_KEY or "").strip()
-        index_name      = str(kb_cfg.get("index_name") or "").strip()
+        index_name      = qdrant_index_name
         overwrite_index = bool(kb_cfg.get("overwrite_index", True))
 
         # Pre-flight validation
