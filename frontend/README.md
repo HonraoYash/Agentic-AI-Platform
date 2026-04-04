@@ -1,14 +1,14 @@
-# Agentic Chatbot Frontend
+# FlowRAG — Frontend
 
-Modern React frontend for the Agentic Chatbot system.
+React + TypeScript frontend for **FlowRAG** (Agentic AI Platform): chat, agents, tools, recipes, and admin.
 
 ## Features
 
-- 🎨 ChatGPT-like interface
-- 💬 Real-time streaming chat
-- 📝 Conversation management
-- 🤖 Agent selection
-- 📱 Responsive design
+- Chat with agent selection and conversation history
+- Create agents and tools
+- Recipe builder (knowledge-base pipelines)
+- Platform admin (where enabled)
+- Responsive layout and shared design tokens (`src/styles/platform-palette.css`)
 
 ## Getting Started
 
@@ -38,16 +38,14 @@ npm run build
 
 ```
 src/
-├── components/     # React components
-│   ├── Sidebar.jsx
-│   └── ChatInterface.jsx
-├── pages/          # Page components
-├── services/       # API and storage utilities
-│   ├── api.js
-│   └── conversationStorage.js
-├── App.jsx         # Main app component
-├── main.jsx        # Entry point
-└── index.css       # Global styles
+├── components/     # React components (Chat, RecipeBuilder, Sidebar, …)
+├── pages/          # Auth and other routed pages
+├── context/        # Auth and app context
+├── services/       # API clients and local storage helpers
+├── styles/         # Global + platform color palette
+├── App.tsx         # Shell and tab routing
+├── main.tsx        # Entry point
+└── index.css       # Tailwind + imports
 ```
 
 ## Environment Variables
@@ -58,14 +56,4 @@ Create a `.env` file in the frontend directory:
 VITE_API_BASE_URL=http://localhost:8000/api/v1
 ```
 
-## Features in Development
-
-- [ ] Create Agent tab
-- [ ] Create Tool tab
-- [ ] Conversation deletion
-- [ ] Message editing
-- [ ] Export conversations
-
-
-
-
+Adjust the URL to match your backend.

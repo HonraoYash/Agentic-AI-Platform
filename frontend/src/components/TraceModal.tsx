@@ -7,17 +7,23 @@ interface TraceModalProps {
   onClose: () => void;
 }
 
+/** Light-theme trace cards; tints align loosely with platform accent / semantic colors */
 const stepStyles: Record<string, { bg: string; border: string; label: string }> = {
-  user_input: { bg: 'bg-primary-900/30', border: 'border-primary-600', label: 'User Input' },
-  agent_response: { bg: 'bg-blue-900/30', border: 'border-blue-600', label: 'Agent Response' },
-  tool_call: { bg: 'bg-amber-900/30', border: 'border-amber-600', label: 'Tool Call' },
-  tool_result: { bg: 'bg-emerald-900/30', border: 'border-emerald-600', label: 'Tool Result' },
-  system: { bg: 'bg-gray-800', border: 'border-gray-600', label: 'System' },
+  user_input: { bg: 'bg-violet-50', border: 'border-violet-200', label: 'User Input' },
+  agent_response: { bg: 'bg-sky-50', border: 'border-sky-200', label: 'Agent Response' },
+  tool_call: { bg: 'bg-amber-50', border: 'border-amber-200', label: 'Tool Call' },
+  tool_result: { bg: 'bg-emerald-50', border: 'border-emerald-200', label: 'Tool Result' },
+  system: { bg: 'bg-platform-sidebar', border: 'border-platform-border', label: 'System' },
+  system_prompt: { bg: 'bg-platform-sidebar', border: 'border-platform-border', label: 'System prompt' },
+  conversation_history: { bg: 'bg-cyan-50', border: 'border-cyan-200', label: 'Conversation history' },
+  user_question: { bg: 'bg-violet-50', border: 'border-violet-200', label: 'User question' },
+  agent_thinking: { bg: 'bg-purple-50', border: 'border-purple-200', label: 'Agent thinking' },
+  final_response: { bg: 'bg-sky-50', border: 'border-sky-200', label: 'Final response' },
 };
 
 const TraceModal: React.FC<TraceModalProps> = ({ trace, onClose }) => {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/35">
       <div
         className="absolute inset-0"
         onClick={onClose}
@@ -27,15 +33,15 @@ const TraceModal: React.FC<TraceModalProps> = ({ trace, onClose }) => {
         aria-label="Close modal"
       />
       <div
-        className="relative w-full max-w-3xl max-h-[90vh] flex flex-col bg-gray-900 rounded-xl border border-gray-700 shadow-2xl overflow-hidden"
+        className="relative w-full max-w-3xl max-h-[90vh] flex flex-col bg-platform-canvas rounded-xl border border-platform-border shadow-xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-700 bg-gray-800/80">
-          <h2 className="text-lg font-semibold text-white">Agent Thinking & Traces</h2>
+        <div className="flex items-center justify-between px-6 py-4 border-b border-platform-border bg-platform-sidebar">
+          <h2 className="text-lg font-semibold text-platform-ink">Agent Thinking & Traces</h2>
           <button
             onClick={onClose}
-            className="p-2 text-gray-400 hover:text-white hover:bg-gray-700 rounded-lg transition-colors"
+            className="p-2 text-platform-muted hover:text-platform-ink hover:bg-platform-hover rounded-lg transition-colors"
             aria-label="Close"
           >
             <X size={20} />
@@ -45,7 +51,7 @@ const TraceModal: React.FC<TraceModalProps> = ({ trace, onClose }) => {
         {/* Content - chronological trace */}
         <div className="flex-1 overflow-y-auto p-6 space-y-4">
           {trace.length === 0 ? (
-            <p className="text-gray-500 text-center py-8">No trace data available.</p>
+            <p className="text-platform-muted text-center py-8">No trace data available.</p>
           ) : (
             trace.map((step, index) => {
               const style = stepStyles[step.type] ?? stepStyles.system;
@@ -56,24 +62,31 @@ const TraceModal: React.FC<TraceModalProps> = ({ trace, onClose }) => {
                   className={`rounded-lg border p-4 ${style.bg} ${style.border}`}
                 >
                   <div className="flex items-center gap-2 mb-2">
-                    <span className="text-xs font-medium text-gray-400">{index + 1}.</span>
+                    <span className="text-xs font-medium text-platform-muted">{index + 1}.</span>
                     <span
-                      className={`text-xs font-semibold px-2 py-0.5 rounded ${
-                        step.type === 'user_input'
-                          ? 'text-primary-300'
-                          : step.type === 'tool_call'
-                          ? 'text-amber-300'
+                      className={`text-xs font-semibold px-2 py-0.5 rounded text-platform-ink ${
+                        step.type === 'tool_call'
+                          ? 'bg-amber-100 text-amber-900'
                           : step.type === 'tool_result'
-                          ? 'text-emerald-300'
-                          : step.type === 'agent_response'
-                          ? 'text-blue-300'
-                          : 'text-gray-400'
+                          ? 'bg-emerald-100 text-emerald-900'
+                          : step.type === 'agent_response' || step.type === 'final_response'
+                          ? 'bg-sky-100 text-sky-900'
+                          : 'bg-platform-hover text-platform-muted'
                       }`}
                     >
                       {label}
                     </span>
                   </div>
-                  <pre className="text-sm text-gray-200 whitespace-pre-wrap break-words font-mono max-h-64 overflow-y-auto">
+                  {step.metadata && Object.keys(step.metadata).length > 0 && (
+                    <pre className="text-xs text-platform-muted whitespace-pre-wrap break-words font-mono mb-2 max-h-32 overflow-y-auto border border-platform-border rounded p-2 bg-platform-canvas">
+                      {JSON.stringify(step.metadata, null, 2)}
+                    </pre>
+                  )}
+                  <pre
+                    className={`text-sm text-platform-ink whitespace-pre-wrap break-words font-mono overflow-y-auto ${
+                      step.type === 'system_prompt' ? 'max-h-[50vh]' : 'max-h-64'
+                    }`}
+                  >
                     {step.content}
                   </pre>
                 </div>

@@ -153,8 +153,8 @@ function App() {
   // Show spinner while checking auth session
   if (authLoading) {
     return (
-      <div className="h-screen bg-gray-900 flex items-center justify-center">
-        <Loader2 size={32} className="text-indigo-500 animate-spin" />
+      <div className="h-screen bg-platform-canvas flex items-center justify-center">
+        <Loader2 size={32} className="text-platform-accent animate-spin" />
       </div>
     );
   }
@@ -162,7 +162,7 @@ function App() {
   if (!user) return null; // redirect handled by useEffect above
 
   return (
-    <div className="flex h-screen bg-gray-900 text-white">
+    <div className="flex h-screen bg-platform-canvas text-platform-ink">
       <Sidebar
         activeTab={activeTab}
         onTabChange={setActiveTab}

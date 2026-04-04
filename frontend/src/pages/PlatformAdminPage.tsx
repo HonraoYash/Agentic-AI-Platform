@@ -39,7 +39,7 @@ interface PendingInvitation {
 
 function Card({ children, className = '' }: { children: React.ReactNode; className?: string }) {
   return (
-    <div className={`bg-white/5 border border-white/10 rounded-2xl p-6 ${className}`}>
+    <div className={`bg-platform-canvas border border-platform-border rounded-2xl p-6 shadow-sm ${className}`}>
       {children}
     </div>
   );
@@ -47,10 +47,10 @@ function Card({ children, className = '' }: { children: React.ReactNode; classNa
 
 function Badge({ children, variant = 'default' }: { children: React.ReactNode; variant?: 'default' | 'success' | 'warning' | 'danger' }) {
   const colors = {
-    default: 'bg-white/10 text-white/60',
-    success: 'bg-emerald-500/15 text-emerald-400',
-    warning: 'bg-amber-500/15 text-amber-400',
-    danger: 'bg-red-500/15 text-red-400',
+    default: 'bg-platform-sidebar text-platform-muted',
+    success: 'bg-platform-success/15 text-platform-success',
+    warning: 'bg-platform-warning/15 text-platform-warning',
+    danger: 'bg-platform-error/15 text-platform-error',
   };
   return (
     <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${colors[variant]}`}>
@@ -65,14 +65,14 @@ function InputField({ label, value, onChange, placeholder, disabled }: {
 }) {
   return (
     <div className="space-y-1.5">
-      <label className="text-xs text-white/50 font-medium uppercase tracking-wide">{label}</label>
+      <label className="text-xs text-platform-muted font-medium uppercase tracking-wide">{label}</label>
       <input
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         disabled={disabled}
-        className="w-full px-3 py-2.5 rounded-xl bg-white/5 border border-white/10 text-white text-sm
-                   placeholder-white/25 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500
+        className="w-full px-3 py-2.5 rounded-xl bg-platform-canvas border border-platform-border-input text-platform-ink text-sm
+                   placeholder:text-platform-placeholder focus:outline-none focus:border-platform-accent focus:ring-1 focus:ring-platform-accent
                    disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200"
       />
     </div>
@@ -85,16 +85,16 @@ function SelectField({ label, value, onChange, options }: {
 }) {
   return (
     <div className="space-y-1.5">
-      <label className="text-xs text-white/50 font-medium uppercase tracking-wide">{label}</label>
+      <label className="text-xs text-platform-muted font-medium uppercase tracking-wide">{label}</label>
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full px-3 py-2.5 rounded-xl bg-white/5 border border-white/10 text-white text-sm
-                   focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500
+        className="w-full px-3 py-2.5 rounded-xl bg-platform-canvas border border-platform-border-input text-platform-ink text-sm
+                   focus:outline-none focus:border-platform-accent focus:ring-1 focus:ring-platform-accent
                    transition-all duration-200"
       >
         {options.map((o) => (
-          <option key={o.value} value={o.value} className="bg-gray-900">{o.label}</option>
+          <option key={o.value} value={o.value} className="bg-platform-canvas">{o.label}</option>
         ))}
       </select>
     </div>
@@ -148,23 +148,23 @@ function CreateOrgSection({ onCreated }: { onCreated: () => void }) {
   return (
     <Card>
       <div className="flex items-center gap-3 mb-5">
-        <div className="w-9 h-9 rounded-xl bg-indigo-500/20 flex items-center justify-center">
-          <Building2 size={18} className="text-indigo-400" />
+        <div className="w-9 h-9 rounded-xl bg-violet-100 flex items-center justify-center">
+          <Building2 size={18} className="text-platform-accent" />
         </div>
         <div>
-          <h3 className="text-white font-semibold text-sm">Create Organization</h3>
-          <p className="text-white/40 text-xs">Provision a new tenant workspace</p>
+          <h3 className="text-platform-ink font-semibold text-sm">Create Organization</h3>
+          <p className="text-platform-ink/40 text-xs">Provision a new tenant workspace</p>
         </div>
       </div>
 
       <div className="space-y-3">
         {error && (
-          <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs">
+          <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-platform-error/10 border border-platform-error/25 text-platform-error text-xs">
             <AlertCircle size={14} /> {error}
           </div>
         )}
         {success && (
-          <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs">
+          <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-platform-success/10 border border-platform-success/25 text-platform-success text-xs">
             <CheckCircle2 size={14} /> {success}
           </div>
         )}
@@ -186,8 +186,8 @@ function CreateOrgSection({ onCreated }: { onCreated: () => void }) {
         <button
           onClick={() => { void handleCreate(); }}
           disabled={loading}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500
-                     text-white text-sm font-medium disabled:opacity-50 transition-all duration-200"
+          className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-platform-accent hover:bg-platform-accent-hover
+                     text-platform-accent-text text-sm font-medium disabled:opacity-50 transition-all duration-200"
         >
           {loading ? <Loader2 size={14} className="animate-spin" /> : <Building2 size={14} />}
           Create Organization
@@ -237,23 +237,23 @@ function InviteUserSection({ organizations }: { organizations: Organization[] })
   return (
     <Card>
       <div className="flex items-center gap-3 mb-5">
-        <div className="w-9 h-9 rounded-xl bg-violet-500/20 flex items-center justify-center">
-          <Mail size={18} className="text-violet-400" />
+        <div className="w-9 h-9 rounded-xl bg-violet-100 flex items-center justify-center">
+          <Mail size={18} className="text-platform-accent" />
         </div>
         <div>
-          <h3 className="text-white font-semibold text-sm">Invite User</h3>
-          <p className="text-white/40 text-xs">Send an invitation email to a new member</p>
+          <h3 className="text-platform-ink font-semibold text-sm">Invite User</h3>
+          <p className="text-platform-ink/40 text-xs">Send an invitation email to a new member</p>
         </div>
       </div>
 
       <div className="space-y-3">
         {error && (
-          <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs">
+          <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-platform-error/10 border border-platform-error/25 text-platform-error text-xs">
             <AlertCircle size={14} /> {error}
           </div>
         )}
         {success && (
-          <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs">
+          <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-platform-success/10 border border-platform-success/25 text-platform-success text-xs">
             <CheckCircle2 size={14} /> {success}
           </div>
         )}
@@ -284,8 +284,8 @@ function InviteUserSection({ organizations }: { organizations: Organization[] })
         <button
           onClick={() => { void handleInvite(); }}
           disabled={loading}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500
-                     text-white text-sm font-medium disabled:opacity-50 transition-all duration-200"
+          className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-platform-accent hover:bg-platform-accent-hover
+                     text-platform-accent-text text-sm font-medium disabled:opacity-50 transition-all duration-200"
         >
           {loading ? <Loader2 size={14} className="animate-spin" /> : <UserPlus size={14} />}
           Send Invitation
@@ -332,51 +332,51 @@ function OrgRow({ org, session }: { org: Organization; session: { access_token: 
   };
 
   return (
-    <div className="border border-white/10 rounded-xl overflow-hidden">
+    <div className="border border-platform-border rounded-xl overflow-hidden">
       <button
         type="button"
         onClick={() => setExpanded((e) => !e)}
-        className="w-full flex items-center gap-4 px-5 py-4 hover:bg-white/5 transition-colors text-left"
+        className="w-full flex items-center gap-4 px-5 py-4 hover:bg-platform-hover transition-colors text-left"
       >
-        <div className="w-8 h-8 rounded-lg bg-indigo-500/20 flex items-center justify-center shrink-0">
-          <Building2 size={16} className="text-indigo-400" />
+        <div className="w-8 h-8 rounded-lg bg-violet-100 flex items-center justify-center shrink-0">
+          <Building2 size={16} className="text-platform-accent" />
         </div>
         <div className="flex-1 min-w-0">
-          <p className="text-white font-medium text-sm truncate">{org.name}</p>
-          <p className="text-white/40 text-xs">{org.slug}</p>
+          <p className="text-platform-ink font-medium text-sm truncate">{org.name}</p>
+          <p className="text-platform-ink/40 text-xs">{org.slug}</p>
         </div>
         <Badge variant={org.is_active ? 'success' : 'danger'}>
           {org.is_active ? 'Active' : 'Inactive'}
         </Badge>
         <Badge>{org.plan}</Badge>
-        {expanded ? <ChevronDown size={16} className="text-white/40" /> : <ChevronRight size={16} className="text-white/40" />}
+        {expanded ? <ChevronDown size={16} className="text-platform-ink/40" /> : <ChevronRight size={16} className="text-platform-ink/40" />}
       </button>
 
       {expanded && (
-        <div className="border-t border-white/10 px-5 py-4 space-y-4">
+        <div className="border-t border-platform-border px-5 py-4 space-y-4">
           {loading ? (
-            <div className="flex items-center gap-2 text-white/40 text-sm">
+            <div className="flex items-center gap-2 text-platform-ink/40 text-sm">
               <Loader2 size={14} className="animate-spin" /> Loading details…
             </div>
           ) : (
             <>
               {/* Members */}
               <div>
-                <p className="text-xs text-white/50 font-medium uppercase tracking-wide mb-2">
+                <p className="text-xs text-platform-ink/50 font-medium uppercase tracking-wide mb-2">
                   Members ({members.length})
                 </p>
                 {members.length === 0 ? (
-                  <p className="text-white/30 text-xs">No members yet.</p>
+                  <p className="text-platform-ink/30 text-xs">No members yet.</p>
                 ) : (
                   <div className="space-y-1">
                     {members.map((m) => (
-                      <div key={m.id} className="flex items-center gap-3 py-2 px-3 rounded-lg bg-white/3 text-sm">
-                        <div className="w-7 h-7 rounded-full bg-indigo-600/30 flex items-center justify-center text-xs text-indigo-300 font-semibold">
+                      <div key={m.id} className="flex items-center gap-3 py-2 px-3 rounded-lg bg-platform-sidebar text-sm">
+                        <div className="w-7 h-7 rounded-full bg-platform-accent/20 flex items-center justify-center text-xs text-platform-accent font-semibold">
                           {(m.users.display_name ?? m.users.email)[0]?.toUpperCase()}
                         </div>
                         <div className="flex-1 min-w-0">
-                          <p className="text-white/80 text-xs truncate">{m.users.display_name ?? m.users.email}</p>
-                          <p className="text-white/30 text-xs truncate">{m.users.email}</p>
+                          <p className="text-platform-ink/80 text-xs truncate">{m.users.display_name ?? m.users.email}</p>
+                          <p className="text-platform-ink/30 text-xs truncate">{m.users.email}</p>
                         </div>
                         <Badge variant={m.role === 'admin' ? 'warning' : 'default'}>{m.role}</Badge>
                       </div>
@@ -388,7 +388,7 @@ function OrgRow({ org, session }: { org: Organization; session: { access_token: 
               {/* Pending invitations */}
               {invitations.length > 0 && (
                 <div>
-                  <p className="text-xs text-white/50 font-medium uppercase tracking-wide mb-2">
+                  <p className="text-xs text-platform-ink/50 font-medium uppercase tracking-wide mb-2">
                     Pending Invitations ({invitations.length})
                   </p>
                   <div className="space-y-1">
@@ -396,15 +396,15 @@ function OrgRow({ org, session }: { org: Organization; session: { access_token: 
                       <div key={inv.id} className="flex items-center gap-3 py-2 px-3 rounded-lg bg-amber-500/5 border border-amber-500/10 text-sm">
                         <Mail size={14} className="text-amber-400 shrink-0" />
                         <div className="flex-1 min-w-0">
-                          <p className="text-white/70 text-xs">{inv.email}</p>
-                          <p className="text-white/30 text-xs">
+                          <p className="text-platform-ink/70 text-xs">{inv.email}</p>
+                          <p className="text-platform-ink/30 text-xs">
                             {inv.role} · Expires {new Date(inv.expires_at).toLocaleDateString()}
                           </p>
                         </div>
                         <button
                           type="button"
                           onClick={() => { void revokeInvitation(inv.id); }}
-                          className="text-white/30 hover:text-red-400 transition-colors"
+                          className="text-platform-ink/30 hover:text-red-400 transition-colors"
                           title="Revoke invitation"
                         >
                           <Trash2 size={13} />
@@ -446,9 +446,9 @@ export default function PlatformAdminPage() {
     return (
       <div className="flex-1 flex items-center justify-center p-8">
         <div className="text-center space-y-2">
-          <Shield size={40} className="text-white/20 mx-auto" />
-          <p className="text-white/60 font-medium">Platform Admin Only</p>
-          <p className="text-white/30 text-sm">You don't have access to this section.</p>
+          <Shield size={40} className="text-platform-ink/20 mx-auto" />
+          <p className="text-platform-ink/60 font-medium">Platform Admin Only</p>
+          <p className="text-platform-ink/30 text-sm">You don't have access to this section.</p>
         </div>
       </div>
     );
@@ -461,27 +461,31 @@ export default function PlatformAdminPage() {
         {/* Header */}
         <div>
           <div className="flex items-center gap-3 mb-1">
-            <Shield size={20} className="text-indigo-400" />
-            <h1 className="text-xl font-bold text-white">Platform Admin</h1>
+            <Shield size={20} className="text-platform-accent" />
+            <h1 className="text-xl font-bold text-platform-ink">Platform Admin</h1>
           </div>
-          <p className="text-white/40 text-sm ml-8">
+          <p className="text-platform-ink/40 text-sm ml-8">
             Manage organizations and user access across your SaaS platform.
           </p>
         </div>
 
         {/* Stats row */}
         <div className="grid grid-cols-3 gap-4">
-          {[
-            { label: 'Organizations', value: organizations.length, icon: Building2, color: 'indigo' },
-            { label: 'Active', value: organizations.filter((o) => o.is_active).length, icon: CheckCircle2, color: 'emerald' },
-            { label: 'Pro / Enterprise', value: organizations.filter((o) => o.plan !== 'free').length, icon: Shield, color: 'violet' },
-          ].map(({ label, value, icon: Icon, color }) => (
-            <div key={label} className={`bg-${color}-500/10 border border-${color}-500/20 rounded-2xl p-4`}>
-              <Icon size={20} className={`text-${color}-400 mb-2`} />
-              <p className="text-2xl font-bold text-white">{value}</p>
-              <p className={`text-${color}-400/70 text-xs`}>{label}</p>
-            </div>
-          ))}
+          <div className="bg-violet-50 border border-platform-border rounded-2xl p-4">
+            <Building2 size={20} className="text-platform-accent mb-2" />
+            <p className="text-2xl font-bold text-platform-ink">{organizations.length}</p>
+            <p className="text-platform-muted text-xs">Organizations</p>
+          </div>
+          <div className="bg-emerald-50 border border-platform-border rounded-2xl p-4">
+            <CheckCircle2 size={20} className="text-platform-success mb-2" />
+            <p className="text-2xl font-bold text-platform-ink">{organizations.filter((o) => o.is_active).length}</p>
+            <p className="text-platform-muted text-xs">Active</p>
+          </div>
+          <div className="bg-platform-sidebar border border-platform-border rounded-2xl p-4">
+            <Shield size={20} className="text-platform-muted mb-2" />
+            <p className="text-2xl font-bold text-platform-ink">{organizations.filter((o) => o.plan !== 'free').length}</p>
+            <p className="text-platform-muted text-xs">Pro / Enterprise</p>
+          </div>
         </div>
 
         {/* Create + Invite side by side */}
@@ -493,27 +497,27 @@ export default function PlatformAdminPage() {
         {/* Organization list */}
         <div>
           <div className="flex items-center justify-between mb-4">
-            <h2 className="text-white font-semibold flex items-center gap-2">
-              <Users size={16} className="text-white/40" />
+            <h2 className="text-platform-ink font-semibold flex items-center gap-2">
+              <Users size={16} className="text-platform-ink/40" />
               All Organizations
             </h2>
             <button
               type="button"
               onClick={() => { void fetchOrgs(); }}
-              className="text-xs text-indigo-400 hover:text-indigo-300 transition-colors"
+              className="text-xs text-platform-accent hover:text-platform-accent transition-colors"
             >
               Refresh
             </button>
           </div>
 
           {loading ? (
-            <div className="flex items-center gap-2 text-white/40 text-sm py-8 justify-center">
+            <div className="flex items-center gap-2 text-platform-ink/40 text-sm py-8 justify-center">
               <Loader2 size={16} className="animate-spin" /> Loading organizations…
             </div>
           ) : organizations.length === 0 ? (
             <div className="text-center py-12 space-y-2">
-              <Building2 size={36} className="text-white/15 mx-auto" />
-              <p className="text-white/40 text-sm">No organizations yet. Create the first one above.</p>
+              <Building2 size={36} className="text-platform-ink/15 mx-auto" />
+              <p className="text-platform-ink/40 text-sm">No organizations yet. Create the first one above.</p>
             </div>
           ) : (
             <div className="space-y-2">

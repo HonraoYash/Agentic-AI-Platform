@@ -45,8 +45,15 @@ export const toolsAPI = {
   getAll: (): Promise<AxiosResponse<Tool[]>> => api.get('/tools/'),
   getBuiltin: (): Promise<AxiosResponse<Tool[]>> => api.get('/tools/builtin'),
   getAvailableBuiltin: (): Promise<AxiosResponse<AvailableBuiltinTool[]>> => api.get('/tools/available-builtin'),
-  createBuiltin: (data: { builtin_name: string; name?: string; agent_id?: number }): Promise<AxiosResponse<Tool>> =>
-    api.post('/tools/create-builtin', data),
+  createBuiltin: (data: {
+    builtin_name: string;
+    name?: string;
+    description?: string;
+    agent_id?: number;
+    knowledge_base_index?: string;
+    embedding_model?: string;
+    embedding_provider?: string;
+  }): Promise<AxiosResponse<Tool>> => api.post('/tools/create-builtin', data),
   getByAgent: (agentId: number): Promise<AxiosResponse<Tool[]>> => api.get(`/tools/agent/${agentId}`),
   getById: (id: number): Promise<AxiosResponse<Tool>> => api.get(`/tools/${id}`),
   invoke: (id: number, parameters?: Record<string, unknown>): Promise<AxiosResponse<Record<string, unknown>>> =>
@@ -181,9 +188,20 @@ export const chatAPI = {
   },
 };
 
+export interface KnowledgeBaseIndexOption {
+  index_name: string;
+  embedding_model: string;
+  embedding_provider: string;
+  recipe_name?: string | null;
+  recipe_id?: number | null;
+  last_completed_run_id?: string | null;
+}
+
 // Recipes API
 export const recipesAPI = {
   getTypes: () => api.get('/recipes/types'),
+  getKnowledgeBaseIndexes: (): Promise<AxiosResponse<KnowledgeBaseIndexOption[]>> =>
+    api.get('/recipes/knowledge-base-indexes'),
   getEmbeddingModels: (): Promise<
     AxiosResponse<{
       models: { id: string; label: string; provider: string; model: string; embedding_dim?: number }[];

@@ -1,0 +1,57 @@
+/**
+ * =============================================================================
+ * FlowRAG (Agentic AI Platform) — v1 color palette
+ * =============================================================================
+ * Single source of truth for semantic UI colors. Tailwind maps these via
+ * theme.extend.colors.platform-* in tailwind.config.js.
+ *
+ * | Token (CSS variable)   | Hex       | Usage |
+ * |------------------------|-----------|--------|
+ * | --bg-canvas            | #ffffff   | Main content surfaces |
+ * | --bg-sidebar           | #f5f5f5   | Secondary columns, nav rail |
+ * | --bg-hover             | #ebebeb   | Hover states on light surfaces |
+ * | --border               | #e5e5e5   | Default borders, dividers |
+ * | --border-input         | #d4d4d4   | Inputs, text fields |
+ * | --text-primary         | #0d0d0d   | Primary body and headings |
+ * | --text-muted           | #6b6b6b   | Secondary labels, captions |
+ * | --text-placeholder     | #a3a3a3   | Placeholder text |
+ * | --text-highlight       | #885ff6   | Brand wordmark + logo mark (e.g. FlowRAG) |
+ * | --highlight-id-chip-bg | (mix)     | Faded highlight fill for id chips (chat, recipe) |
+ * | --highlight-id-chip-border | (mix) | Chip border tint |
+ * | --accent               | #7c6ff7   | Primary actions, links, focus |
+ * | --accent-hover         | #6c5fe6   | Accent hover |
+ * | --accent-text          | #ffffff   | Text on accent buttons |
+ * | --success              | #22c55e   | Success states |
+ * | --error                | #ef4444   | Errors, destructive emphasis |
+ * | --warning              | #f59e0b   | Warnings |
+ *
+ * Recipe Builder: per-tile hues (palette + canvas) live in RecipeBuilder.tsx
+ * (TILE_META) — pastel fills mixed toward white, saturated accents — not the
+ * same tokens as platform chrome. The editor canvas uses --bg-sidebar with a
+ * dot grid in --text-primary.
+ * =============================================================================
+ */
+
+:root {
+  --bg-canvas: #ffffff;
+  --bg-sidebar: #f5f5f5;
+  --bg-hover: #ebebeb;
+  --border: #e5e5e5;
+  --border-input: #d4d4d4;
+
+  --text-primary: #0d0d0d;
+  --text-muted: #6b6b6b;
+  --text-placeholder: #a3a3a3;
+  --text-highlight: #885ff6;
+  /* Id chips: conversation id, recipe id — faint highlight wash */
+  --highlight-id-chip-bg: color-mix(in srgb, var(--text-highlight) 12%, var(--bg-canvas));
+  --highlight-id-chip-border: color-mix(in srgb, var(--text-highlight) 38%, var(--border));
+
+  --accent: #7c6ff7;
+  --accent-hover: #6c5fe6;
+  --accent-text: #ffffff;
+
+  --success: #22c55e;
+  --error: #ef4444;
+  --warning: #f59e0b;
+}

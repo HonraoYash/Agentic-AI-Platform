@@ -7,6 +7,24 @@ export default {
   theme: {
     extend: {
       colors: {
+        /** @see src/styles/platform-palette.css */
+        platform: {
+          canvas: 'var(--bg-canvas)',
+          sidebar: 'var(--bg-sidebar)',
+          hover: 'var(--bg-hover)',
+          border: 'var(--border)',
+          'border-input': 'var(--border-input)',
+          ink: 'var(--text-primary)',
+          muted: 'var(--text-muted)',
+          placeholder: 'var(--text-placeholder)',
+          highlight: 'var(--text-highlight)',
+          accent: 'var(--accent)',
+          'accent-hover': 'var(--accent-hover)',
+          'accent-text': 'var(--accent-text)',
+          success: 'var(--success)',
+          error: 'var(--error)',
+          warning: 'var(--warning)',
+        },
         primary: {
           50: '#f0f9ff',
           100: '#e0f2fe',

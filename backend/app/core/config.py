@@ -77,6 +77,9 @@ class Settings(BaseSettings):
     #   publicly on the web; does NOT work for "Anyone with link" shared folders)
     GOOGLE_DRIVE_API_KEY: Optional[str] = None
 
+    # Chat — max tokens for the embedded conversation-history block (older turns dropped first).
+    CHAT_HISTORY_MAX_TOKENS: int = 8000
+
     # Qdrant — platform-level cluster credentials (set once in .env, not per-recipe)
     # QDRANT_URL     : REST endpoint of your cluster, e.g. https://xxxx.qdrant.io:6333
     # QDRANT_API_KEY : Data-plane API key for reading/writing vectors

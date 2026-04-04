@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Send, Loader2, Brain, Paperclip, Trash2, X } from 'lucide-react';
+import { Send, Loader2, Brain, Paperclip, Trash2, X, Hash } from 'lucide-react';
 import { chatAPI, assetsAPI, API_ORIGIN } from '../services/api';
 import { conversationStorage } from '../services/conversationStorage';
 import TraceModal from './TraceModal';
@@ -19,8 +19,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
-  const [lastTrace, setLastTrace] = useState<ChatTraceStep[] | null>(null);
-  const [showTraceModal, setShowTraceModal] = useState(false);
+  const [openTrace, setOpenTrace] = useState<ChatTraceStep[] | null>(null);
   const [pendingImage, setPendingImage] = useState<{ imageId: string; url: string; name: string } | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const chatContainerRef = useRef<HTMLDivElement>(null);
@@ -155,15 +154,13 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
         const assistantMessage = {
           role: 'assistant' as const,
           content: sanitizeAssistantContent(result.response),
+          trace: result.trace && result.trace.length > 0 ? result.trace : undefined,
         };
         const finalConversation = await conversationStorage.addMessage(
           updatedConversation.id,
           assistantMessage,
         );
         if (finalConversation) onMessageUpdate(finalConversation);
-      }
-      if (result.trace && result.trace.length > 0) {
-        setLastTrace(result.trace);
       }
     } catch (error) {
       console.error('Error sending message:', error);
@@ -190,31 +187,49 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
   const displayMessages = conversation ? conversation.messages : [];
 
   return (
-    <div className="flex-1 flex flex-col bg-gray-900 h-screen">
+    <div className="flex-1 flex flex-col bg-platform-canvas h-screen">
       {/* Chat Header */}
-      <div className="border-b border-gray-800 bg-gray-900 px-6 py-4 flex items-center justify-between">
-        <div>
-          <h2 className="text-lg font-semibold text-white">
+      <div className="border-b border-platform-border bg-platform-canvas px-6 py-4 flex items-center justify-between gap-4">
+        <div className="min-w-0">
+          <h2 className="text-lg font-semibold text-platform-ink">
             {agent ? agent.name : 'Chat'}
           </h2>
           {agent && (
-            <p className="text-sm text-gray-400 mt-1">{agent.description || 'No description'}</p>
+            <p className="text-sm text-platform-muted mt-1">{agent.description || 'No description'}</p>
           )}
         </div>
-        {lastTrace && lastTrace.length > 0 && (
-          <button
-            onClick={() => setShowTraceModal(true)}
-            className="flex items-center gap-2 px-3 py-2 text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg transition-colors"
-            title="View agent thinking & traces"
-          >
-            <Brain size={18} />
-            View traces
-          </button>
-        )}
+        <div className="flex flex-col items-end gap-1.5 flex-shrink-0 text-[10px] font-mono text-platform-muted">
+          {conversation?.id && (
+            <span
+              className="inline-flex items-center gap-1 max-w-[min(100vw-12rem,22rem)] truncate px-2.5 py-1 rounded-lg border"
+              style={{
+                backgroundColor: 'var(--highlight-id-chip-bg)',
+                borderColor: 'var(--highlight-id-chip-border)',
+              }}
+              title={`Conversation id — public.conversations.id\n${conversation.id}`}
+            >
+              <Hash size={10} className="flex-shrink-0 opacity-70" />
+              <span className="truncate select-all">{conversation.id}</span>
+            </span>
+          )}
+          {agent?.id != null && (
+            <span
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border"
+              style={{
+                backgroundColor: 'var(--highlight-id-chip-bg)',
+                borderColor: 'var(--highlight-id-chip-border)',
+              }}
+              title={`Agent id — agents.id (${agent.id})`}
+            >
+              <Hash size={10} className="opacity-70" />
+              agent {agent.id}
+            </span>
+          )}
+        </div>
       </div>
 
-      {showTraceModal && lastTrace && (
-        <TraceModal trace={lastTrace} onClose={() => setShowTraceModal(false)} />
+      {openTrace && (
+        <TraceModal trace={openTrace} onClose={() => setOpenTrace(null)} />
       )}
 
       {/* Messages Container - Above input */}
@@ -224,8 +239,8 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
       >
         {displayMessages.length === 0 ? (
           <div className="flex items-center justify-center h-full">
-            <div className="text-center text-gray-500">
-              <p className="text-xl mb-2">Start a conversation</p>
+            <div className="text-center text-platform-muted">
+              <p className="text-xl mb-2 text-platform-ink">Start a conversation</p>
               <p className="text-sm">Type a message below to begin</p>
             </div>
           </div>
@@ -238,20 +253,31 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
                 className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}
               >
                 <div
-                  className={`max-w-3xl rounded-2xl px-4 py-3 relative group ${
+                  className={`max-w-3xl rounded-2xl px-4 py-3 relative group border ${
                     message.role === 'user'
-                      ? 'bg-primary-600 text-white'
-                      : 'bg-gray-800 text-gray-100'
+                      ? 'bg-platform-accent text-platform-accent-text border-transparent'
+                      : 'bg-platform-sidebar text-platform-ink border-platform-border'
                   }`}
                 >
+                  {message.role === 'assistant' && message.trace && message.trace.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setOpenTrace(message.trace!)}
+                      className="absolute top-2 left-2 p-1 rounded text-platform-accent hover:bg-platform-hover transition-colors"
+                      title="View traces for this reply"
+                      aria-label="View traces for this reply"
+                    >
+                      <Brain size={16} />
+                    </button>
+                  )}
                   {message.id && (
                     <button
                       type="button"
                       onClick={() => handleDeleteMessage(message.id)}
                       className={`absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded ${
                         message.role === 'user'
-                          ? 'text-blue-100 hover:bg-blue-500/40'
-                          : 'text-gray-400 hover:bg-gray-700'
+                          ? 'text-platform-accent-text/80 hover:bg-white/15'
+                          : 'text-platform-muted hover:bg-platform-hover'
                       }`}
                       title="Delete message"
                       aria-label="Delete message"
@@ -260,20 +286,38 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
                     </button>
                   )}
                   {parsed.text && (
-                    <div className="whitespace-pre-wrap break-words pr-7">
+                    <div
+                      className={`whitespace-pre-wrap break-words pr-7 ${
+                        message.role === 'assistant' && message.trace?.length ? 'pl-8' : ''
+                      }`}
+                    >
                       {parsed.text}
                     </div>
                   )}
                   {parsed.imageUrls.length > 0 && (
-                    <div className={`${parsed.text ? 'mt-3' : ''} space-y-2`}>
+                    <div
+                      className={`${parsed.text ? 'mt-3' : ''} space-y-2 ${
+                        message.role === 'assistant' && message.trace?.length && !parsed.text ? 'pl-8' : ''
+                      }`}
+                    >
                       {parsed.imageUrls.map((url, idx) => (
                         <img
                           key={`${url}-${idx}`}
                           src={url}
                           alt="Generated"
-                          className="max-w-full rounded-lg border border-gray-700"
+                          className="max-w-full rounded-lg border border-platform-border"
                         />
                       ))}
+                    </div>
+                  )}
+                  {message.id && (
+                    <div
+                      className={`mt-2 text-[9px] font-mono text-platform-muted text-right select-all break-all ${
+                        message.role === 'user' ? 'text-platform-accent-text/70' : ''
+                      }`}
+                      title="public.messages.id"
+                    >
+                      {message.id}
                     </div>
                   )}
                 </div>
@@ -285,7 +329,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
       </div>
 
       {/* Input Area - Fixed at bottom */}
-      <div className="border-t border-gray-800 bg-gray-900 px-6 py-4">
+      <div className="border-t border-platform-border bg-platform-canvas px-6 py-4">
         <form onSubmit={handleSend} className="max-w-4xl mx-auto">
           <div className="flex gap-3">
             <div className="flex-1 relative">
@@ -303,7 +347,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
                     ? "Please select an agent to start chatting"
                     : "Type your message... (Press Enter to send, Shift+Enter for new line)"
                 }
-                className="w-full bg-gray-800 text-white rounded-lg px-4 py-3 pr-12 resize-none focus:outline-none focus:ring-2 focus:ring-primary-500 min-h-[52px] max-h-32"
+                className="w-full bg-platform-canvas text-platform-ink border border-platform-border-input rounded-lg px-4 py-3 pr-12 resize-none focus:outline-none focus:ring-2 focus:ring-platform-accent placeholder:text-platform-placeholder min-h-[52px] max-h-32"
                 rows={1}
                 disabled={isLoading || !agent}
               />
@@ -319,7 +363,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
               type="button"
               onClick={handlePickImage}
               disabled={isLoading || isUploading || !agent}
-              className="px-3 py-3 bg-gray-800 hover:bg-gray-700 disabled:bg-gray-700 disabled:cursor-not-allowed text-gray-200 rounded-lg transition-colors flex items-center justify-center"
+              className="px-3 py-3 bg-platform-sidebar border border-platform-border hover:bg-platform-hover disabled:bg-platform-sidebar disabled:cursor-not-allowed text-platform-ink rounded-lg transition-colors flex items-center justify-center"
               title="Upload image"
             >
               {isUploading ? <Loader2 size={18} className="animate-spin" /> : <Paperclip size={18} />}
@@ -327,7 +371,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
             <button
               type="submit"
               disabled={(!input.trim() && !pendingImage) || isLoading || isUploading || !agent}
-              className="px-4 py-3 bg-primary-600 hover:bg-primary-700 disabled:bg-gray-700 disabled:cursor-not-allowed text-white rounded-lg transition-colors flex items-center justify-center min-w-[52px]"
+              className="px-4 py-3 bg-platform-accent hover:bg-platform-accent-hover disabled:bg-platform-hover disabled:cursor-not-allowed text-platform-accent-text rounded-lg transition-colors flex items-center justify-center min-w-[52px]"
             >
               {isLoading ? (
                 <Loader2 size={20} className="animate-spin" />
@@ -337,13 +381,13 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
             </button>
           </div>
           {pendingImage && (
-            <div className="mt-3 p-2 rounded-lg border border-gray-700 bg-gray-800 flex items-center gap-3 max-w-md">
+            <div className="mt-3 p-2 rounded-lg border border-platform-border bg-platform-sidebar flex items-center gap-3 max-w-md">
               <img src={pendingImage.url} alt={pendingImage.name} className="w-12 h-12 object-cover rounded" />
-              <div className="text-sm text-gray-300 flex-1 truncate">{pendingImage.name}</div>
+              <div className="text-sm text-platform-ink flex-1 truncate">{pendingImage.name}</div>
               <button
                 type="button"
                 onClick={() => setPendingImage(null)}
-                className="p-1 text-gray-400 hover:text-white"
+                className="p-1 text-platform-muted hover:text-platform-ink"
                 aria-label="Remove image"
               >
                 <X size={16} />

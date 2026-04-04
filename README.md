@@ -1,20 +1,20 @@
-# Agentic Chatbot
+# FlowRAG
 
-A full-stack agentic chatbot system built with FastAPI, LangGraph, and Ollama.
+**FlowRAG** is the product name for this stack (**Agentic AI Platform**). Full-stack RAG and agent workflows: FastAPI backend, React frontend, LangGraph, and pluggable LLM providers (including Ollama).
 
 ## Project Structure
 
 ```
-agentic-system/
+Agentic-AI-Platform/
 ├── backend/           # FastAPI backend
 │   ├── app/
 │   │   ├── api/       # API endpoints
 │   │   ├── core/      # Configuration and database
 │   │   ├── models/    # SQLAlchemy models
 │   │   ├── schemas/   # Pydantic schemas
-│   │   └── services/ # Business logic
-│   └── tools/         # Tool implementations
-└── frontend/          # React frontend (coming soon)
+│   │   └── services/  # Business logic (agents, recipes, chat, …)
+│   └── sql/           # SQL migrations / helpers
+└── frontend/          # React + TypeScript (Vite) — FlowRAG UI
 ```
 
 ## Backend Features
@@ -39,7 +39,7 @@ agentic-system/
 
 1. **Navigate to backend directory:**
    ```bash
-   cd agentic-system/backend
+   cd backend
    ```
 
 2. **Create virtual environment:**
@@ -177,11 +177,12 @@ alembic downgrade -1
 
 ## Next Steps
 
-- [ ] Frontend React application
-- [ ] Enhanced tool execution
-- [ ] Agent memory/history
-- [ ] User authentication
-- [ ] Multi-agent workflows
+Ideas for ongoing work:
+
+- [ ] Enhanced tool execution and observability
+- [ ] Richer agent memory / long-term context
+- [ ] Multi-agent orchestration
+- [ ] Hardening auth and org features for production
 
 ## License
 

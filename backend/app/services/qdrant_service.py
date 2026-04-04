@@ -230,6 +230,62 @@ class QdrantService:
         except Exception as exc:
             return [], str(exc)
 
+    @staticmethod
+    def search_points(
+        collection_name: str,
+        query_vector: list[float],
+        limit: int = 5,
+        endpoint: str | None = None,
+        api_key: str | None = None,
+        vector_name: str | None = None,
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        """Dense vector similarity search; returns scored hits with payload."""
+        base, key = QdrantService._base_and_key(endpoint, api_key)
+        if not base:
+            return [], "Qdrant endpoint is not configured."
+        if not collection_name:
+            return [], "Collection name is missing."
+        vec = [float(x) for x in query_vector]
+        body: dict[str, Any] = {
+            "limit": max(1, min(int(limit), 50)),
+            "with_payload": True,
+            "with_vector": False,
+        }
+        if vector_name:
+            body["vector"] = {vector_name: vec}
+        else:
+            body["vector"] = vec
+        url = f"{base}/collections/{collection_name}/points/search"
+        try:
+            with httpx.Client(timeout=45.0) as c:
+                r = c.post(url, headers=QdrantService._headers(key), json=body)
+                if r.status_code >= 300:
+                    hint = ""
+                    if r.status_code == 404:
+                        hint = f" — Collection '{collection_name}' not found"
+                    elif r.status_code == 400:
+                        hint = " — Vector size may not match collection (re-run recipe with correct embedding model or overwrite index)"
+                    return [], f"HTTP {r.status_code}{hint}: {r.text}"
+                data = r.json()
+        except Exception as exc:
+            return [], str(exc)
+        raw = data.get("result") or []
+        out: list[dict[str, Any]] = []
+        for hit in raw:
+            if not isinstance(hit, dict):
+                continue
+            payload = hit.get("payload") if isinstance(hit.get("payload"), dict) else {}
+            out.append(
+                {
+                    "id": hit.get("id"),
+                    "score": hit.get("score"),
+                    "document_name": payload.get("document_name"),
+                    "chunk_id": payload.get("chunk_id"),
+                    "chunk_text": payload.get("chunk_text"),
+                }
+            )
+        return out, None
+
     # ── Point upsert ─────────────────────────────────────────────────────────
 
     @staticmethod

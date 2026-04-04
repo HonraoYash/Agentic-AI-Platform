@@ -18,6 +18,7 @@ from app.core.database import SessionLocal, get_db
 
 logger = logging.getLogger(__name__)
 from app.schemas.pydantic_models import (
+    KnowledgeBaseIndexItem,
     RecipeCreate,
     RecipeResponse,
     RecipeRunResponse,
@@ -264,6 +265,16 @@ async def list_embedding_models():
     from app.services.embedding_catalog import EMBEDDING_MODELS
 
     return {"models": EMBEDDING_MODELS}
+
+
+@router.get("/knowledge-base-indexes", response_model=list[KnowledgeBaseIndexItem])
+async def list_knowledge_base_indexes(db: Session = Depends(get_db)):
+    """
+    Qdrant index names from completed Knowledge Base recipe runs.
+    Use these when creating a Knowledge Base tool so search targets the right collection.
+    """
+    rows = RecipeService.list_knowledge_base_indexes(db)
+    return [KnowledgeBaseIndexItem(**r) for r in rows]
 
 
 def _tesseract_version_line(executable: str) -> str:

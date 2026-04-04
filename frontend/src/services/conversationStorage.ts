@@ -10,7 +10,7 @@
  * purely UI state, not data.
  */
 import axios from 'axios';
-import type { Conversation, ChatMessage } from '../types';
+import type { Conversation, ChatMessage, ChatTraceStep } from '../types';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
 const CURRENT_KEY = 'agentic_current_conversation_id';
@@ -31,6 +31,7 @@ function _backendConvToFrontend(raw: Record<string, unknown>): Conversation {
       role: m.role as 'user' | 'assistant' | 'system',
       content: m.content as string,
       timestamp: m.timestamp as string | undefined,
+      trace: Array.isArray(m.trace) ? (m.trace as ChatTraceStep[]) : undefined,
     })),
     createdAt: raw.createdAt as string,
     updatedAt: raw.updatedAt as string,
@@ -102,10 +103,11 @@ export const conversationStorage = {
     for (const msg of conversation.messages) {
       if (!msg.id || existingMsgIds.has(msg.id)) continue;
       try {
-        const { data } = await http.post(`/conversations/${conversation.id}/messages`, {
-          role: msg.role,
-          content: msg.content,
-        });
+        const body: Record<string, unknown> = { role: msg.role, content: msg.content };
+        if (msg.role === 'assistant' && msg.trace?.length) {
+          body.trace = msg.trace;
+        }
+        const { data } = await http.post(`/conversations/${conversation.id}/messages`, body);
         // Update the message id with the server-assigned UUID
         msg.id = (data as Record<string, unknown>).id as string;
       } catch (err) {
@@ -132,15 +134,21 @@ export const conversationStorage = {
     const conv = conversationStorage.getById(conversationId);
     if (!conv) return null;
     try {
+      const body: Record<string, unknown> = { role: message.role, content: message.content };
+      if (message.role === 'assistant' && message.trace?.length) {
+        body.trace = message.trace;
+      }
       const { data } = await http.post<Record<string, unknown>>(
         `/conversations/${conversationId}/messages`,
-        { role: message.role, content: message.content },
+        body,
       );
+      const raw = data as Record<string, unknown>;
       const newMsg: ChatMessage = {
-        id: (data as Record<string, unknown>).id as string,
+        id: raw.id as string,
         role: message.role,
         content: message.content,
-        timestamp: (data as Record<string, unknown>).timestamp as string | undefined,
+        timestamp: raw.timestamp as string | undefined,
+        trace: Array.isArray(raw.trace) ? (raw.trace as ChatTraceStep[]) : message.trace,
       };
       const updated: Conversation = {
         ...conv,

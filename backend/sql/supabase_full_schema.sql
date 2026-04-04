@@ -336,11 +336,13 @@ create table if not exists public.messages (
     workspace_id    uuid        references public.workspaces(id) on delete set null,
     role            text        not null,        -- user | assistant | system
     content         text        not null,
+    trace_json      jsonb       null,            -- optional per-assistant-message /chat trace
     created_at      timestamptz not null default now()
 );
 
 comment on table  public.messages        is 'Individual chat messages. Cascade-deleted with their conversation.';
 comment on column public.messages.role   is 'user | assistant | system';
+comment on column public.messages.trace_json is 'JSON array of chat execution trace steps (assistant messages).';
 
 -- Extended indexes
 create index if not exists idx_agents_workspace_id      on public.agents(workspace_id);

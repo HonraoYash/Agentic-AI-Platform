@@ -92,7 +92,29 @@ class CreateBuiltinToolRequest(BaseModel):
     """Schema for creating a built-in tool from template."""
     builtin_name: str = Field(..., description="Name of built-in tool, e.g. 'Google Trends'")
     name: Optional[str] = Field(None, description="Custom display name for the tool (defaults to builtin_name)")
+    description: Optional[str] = Field(
+        None,
+        description="Agent-facing explanation of what the tool does and when to use it (shown in the LLM system prompt). "
+        "If omitted, the built-in template default is used.",
+    )
     agent_id: Optional[int] = None  # Connect to agent immediately if provided
+    # Knowledge Base tool: Qdrant collection / index name from a completed KB recipe (+ embedding metadata)
+    knowledge_base_index: Optional[str] = Field(
+        None, description="Index name (Qdrant collection) when builtin_name is 'Knowledge Base'"
+    )
+    embedding_model: Optional[str] = Field(None, description="API embedding model id recorded from the recipe run")
+    embedding_provider: Optional[str] = Field(None, description="google | openai | huggingface")
+
+
+class KnowledgeBaseIndexItem(BaseModel):
+    """A Qdrant index produced by a completed Knowledge Base recipe run."""
+
+    index_name: str
+    embedding_model: str = "gemini-embedding-001"
+    embedding_provider: str = "google"
+    recipe_name: Optional[str] = None
+    recipe_id: Optional[int] = None
+    last_completed_run_id: Optional[str] = None
 
 
 # Chat Schemas
@@ -112,9 +134,10 @@ class ChatRequest(BaseModel):
 
 class ChatTraceStep(BaseModel):
     """Single step in agent execution trace."""
-    type: str  # "user_input" | "agent_response" | "tool_call" | "tool_result" | "system"
+    type: str  # e.g. system_prompt, conversation_history, user_question, agent_thinking, tool_call, tool_result, final_response
     content: str
     label: Optional[str] = None  # Human-readable label
+    metadata: Optional[Dict[str, Any]] = None  # e.g. tool name and parameters for tool_call
 
 
 class ChatResponse(BaseModel):

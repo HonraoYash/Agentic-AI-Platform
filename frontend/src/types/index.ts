@@ -29,6 +29,8 @@ export interface ChatMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
   timestamp?: string;
+  /** Per-assistant-message execution trace from the last /chat call (persisted in Supabase). */
+  trace?: ChatTraceStep[];
 }
 
 export interface Conversation {
@@ -48,9 +50,20 @@ export interface ChatRequest {
 }
 
 export interface ChatTraceStep {
-  type: 'user_input' | 'agent_response' | 'tool_call' | 'tool_result' | 'system';
+  type:
+    | 'user_input'
+    | 'agent_response'
+    | 'tool_call'
+    | 'tool_result'
+    | 'system'
+    | 'system_prompt'
+    | 'conversation_history'
+    | 'user_question'
+    | 'agent_thinking'
+    | 'final_response';
   content: string;
   label?: string;
+  metadata?: Record<string, unknown>;
 }
 
 export interface ChatResponse {

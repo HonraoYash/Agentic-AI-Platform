@@ -6,6 +6,7 @@ When an agent invokes a built-in tool, we look up the name here and run the func
 from typing import Any, Callable
 
 from tools.builtin.google_trends import execute_google_trends
+from tools.builtin.knowledge_base import execute_knowledge_base_search
 from tools.builtin.nano_banana import execute_nano_banana
 from tools.builtin.trend_context_search import execute_trend_context_search
 
@@ -13,6 +14,7 @@ from tools.builtin.trend_context_search import execute_trend_context_search
 GOOGLE_TRENDS_NAME = "Google Trends"
 TREND_CONTEXT_SEARCH_NAME = "Trend Context Search"
 NANO_BANANA_NAME = "Nano Banana"
+KNOWLEDGE_BASE_NAME = "Knowledge Base"
 
 # Registry: tool name -> (description, parameters_schema, execute_fn)
 BUILTIN_TOOL_REGISTRY: dict[str, tuple[str, dict[str, Any], Callable[..., dict]]] = {
@@ -75,6 +77,28 @@ BUILTIN_TOOL_REGISTRY: dict[str, tuple[str, dict[str, Any], Callable[..., dict]]
             "required": ["prompt"],
         },
         execute_nano_banana,
+    ),
+    KNOWLEDGE_BASE_NAME: (
+        "Search your uploaded knowledge base (Qdrant index from a Knowledge Base recipe). "
+        "Uses the same embedding model as the recipe run that built the index.",
+        {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Natural-language question or keywords to search for in the knowledge base.",
+                },
+                "top_k": {
+                    "type": "integer",
+                    "description": "Number of matching chunks to return (1–20).",
+                    "default": 5,
+                    "minimum": 1,
+                    "maximum": 20,
+                },
+            },
+            "required": ["query"],
+        },
+        execute_knowledge_base_search,
     ),
 }
 

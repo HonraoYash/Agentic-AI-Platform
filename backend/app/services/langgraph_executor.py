@@ -19,6 +19,30 @@ import boto3
 TOOL_CALL_PATTERN = re.compile(r"\[TOOL_CALL:\s*([^\]]+)\]\s*(?:\|\s*(\{[^}]*\}))?")
 IMAGE_ID_PATTERN = re.compile(r"\[IMAGE_ID:([^\]]+)\]")
 
+# Hard-coded chat wrappers (appended after the agent's system prompt on every turn).
+CHAT_HISTORY_INTRO = (
+    "Below is the conversation history with the user, consider this while generating the response"
+)
+CHAT_QUESTION_INTRO = (
+    "Below is the question asked by the user, considering the above instructions (system prompt), "
+    "conversation history and the below user question."
+)
+
+
+def _resolve_attached_tool(tool_by_name: dict[str, Tool], requested: str) -> Tool | None:
+    """Match planner output to a DB tool row (exact name, then case-insensitive)."""
+    req = (requested or "").strip()
+    if not req:
+        return None
+    t = tool_by_name.get(req)
+    if t:
+        return t
+    rlow = req.lower()
+    for name, tool in tool_by_name.items():
+        if (name or "").strip().lower() == rlow:
+            return tool
+    return None
+
 
 class LangGraphExecutor:
     """Executor for running LangGraph agents with Ollama or Gemini."""
@@ -190,10 +214,11 @@ class LangGraphExecutor:
                     )
                     tools_instruction = f"""
 
-You have access to these tools:
+You have access to these tools (each line is: tool name, then what it does):
 {tool_descs}
 
 To invoke a tool, output exactly on its own line: [TOOL_CALL:ToolName]
+ToolName MUST match the text before the first ":" on one of the lines above (exact spelling).
 Example: [TOOL_CALL:Google Trends]
 When you emit a tool call, output ONLY the tool-call line(s) and nothing else.
 The tool result will be provided in the next message. Use it to answer the user."""
@@ -275,21 +300,46 @@ Based on the above instructions, answer the user's questions below."""
                 continue
         return None
 
+    def _flatten_message_content(self, content: Any) -> str:
+        """Normalize LangChain / provider message content to a single string."""
+        if content is None:
+            return ""
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            parts: list[str] = []
+            for block in content:
+                if isinstance(block, str):
+                    parts.append(block)
+                elif isinstance(block, dict):
+                    t = block.get("text")
+                    if isinstance(t, str):
+                        parts.append(t)
+            return "\n".join(parts)
+        return str(content)
+
     def _extract_latest_tool_results(self, messages: list[BaseMessage]) -> list[dict[str, Any]] | None:
         """Extract JSON payload from the latest [TOOL RESULT] system message."""
         for msg in reversed(messages):
             if not isinstance(msg, SystemMessage):
                 continue
-            content = getattr(msg, "content", "") or ""
+            raw = getattr(msg, "content", "") or ""
+            content = self._flatten_message_content(raw)
             if not isinstance(content, str) or "[TOOL RESULT]" not in content:
                 continue
             json_text = content.split("[TOOL RESULT]", 1)[1].strip()
             if "\n\nUse the above tool result to answer the user." in json_text:
                 json_text = json_text.split("\n\nUse the above tool result to answer the user.", 1)[0].strip()
+            # Strip accidental markdown fences some models echo back
+            if json_text.startswith("```"):
+                json_text = re.sub(r"^```(?:json)?\s*", "", json_text, flags=re.IGNORECASE)
+                json_text = re.sub(r"\s*```\s*$", "", json_text)
             try:
                 parsed = json.loads(json_text)
                 if isinstance(parsed, list):
                     return parsed
+                if isinstance(parsed, dict):
+                    return [parsed]
             except Exception:
                 return None
         return None
@@ -310,6 +360,16 @@ Based on the above instructions, answer the user's questions below."""
                     has_error = True
                 trending_searches = result.get("trending_searches")
                 if isinstance(trending_searches, list) and len(trending_searches) > 0:
+                    has_data = True
+                matches = result.get("matches")
+                if isinstance(matches, list) and len(matches) > 0:
+                    has_data = True
+                context_results = result.get("results")
+                if isinstance(context_results, list) and len(context_results) > 0:
+                    has_data = True
+                if isinstance(result.get("analysis"), str) and result.get("analysis", "").strip():
+                    has_data = True
+                if isinstance(result.get("generated_image_url"), str) and result.get("generated_image_url"):
                     has_data = True
 
         if has_error or not has_data:
@@ -340,17 +400,82 @@ Based on the above instructions, answer the user's questions below."""
                     return content.strip()
         return "No explicit user question provided."
 
+    def _linear_user_assistant_messages(self, messages: list[BaseMessage]) -> list[BaseMessage]:
+        """Ordered user/assistant turns only (no system)."""
+        out: list[BaseMessage] = []
+        for msg in messages:
+            if isinstance(msg, (HumanMessage, AIMessage)):
+                out.append(msg)
+        return out
+
+    def _split_prior_and_latest_user(self, messages: list[BaseMessage]) -> tuple[list[BaseMessage], str]:
+        """Prior turns vs latest user text; history for the model lives in the system prompt."""
+        linear = self._linear_user_assistant_messages(messages)
+        if not linear:
+            return [], "(No user message.)"
+        if isinstance(linear[-1], HumanMessage):
+            prior = linear[:-1]
+            latest = str(getattr(linear[-1], "content", "") or "").strip()
+            return prior, latest or "(empty)"
+        last_user = ""
+        for m in linear:
+            if isinstance(m, HumanMessage):
+                cu = str(getattr(m, "content", "") or "").strip()
+                if cu:
+                    last_user = cu
+        return linear, last_user or "(No user message.)"
+
+    def _format_turns_as_history_text(self, turns: list[BaseMessage]) -> str:
+        lines: list[str] = []
+        for msg in turns:
+            if isinstance(msg, HumanMessage):
+                lines.append(f"User: {msg.content}")
+            elif isinstance(msg, AIMessage):
+                lines.append(f"Assistant: {msg.content}")
+        return "\n\n".join(lines).strip()
+
+    def _trim_history_by_tokens(self, text: str, max_tokens: int) -> str:
+        if not (text or "").strip():
+            return ""
+        try:
+            import tiktoken
+
+            enc = tiktoken.get_encoding("cl100k_base")
+            ids = enc.encode(text)
+            if len(ids) <= max_tokens:
+                return text
+            suffix = ids[-max_tokens:]
+            return (
+                enc.decode(suffix)
+                + "\n\n[Earlier conversation history was trimmed to fit the model context limit.]"
+            )
+        except Exception:
+            approx_chars = max(max_tokens * 4, 1000)
+            if len(text) <= approx_chars:
+                return text
+            return (
+                text[-approx_chars:]
+                + "\n\n[Earlier conversation history was trimmed to fit the model context limit.]"
+            )
+
     def _build_runtime_system_prompt(
         self,
         agent: Agent,
         tools: List[Tool],
-        history: list[BaseMessage],
+        prior_turns: list[BaseMessage],
+        latest_user_question: str,
+        branch_messages: list[BaseMessage],
         allow_tool_calls: bool,
     ) -> str:
-        """Build runtime system prompt for planning or final-answer phase."""
-        latest_user_question = self._get_latest_user_question(history)
+        """Build runtime system: agent prompt + tools/grounding + fixed history/question blocks."""
+        history_raw = self._format_turns_as_history_text(prior_turns)
+        max_tok = int(getattr(settings, "CHAT_HISTORY_MAX_TOKENS", 8000) or 8000)
+        history_text = self._trim_history_by_tokens(history_raw, max_tok)
+        if not history_text.strip():
+            history_text = "(No prior messages.)"
+
         grounding_instruction = ""
-        latest_tool_results = self._extract_latest_tool_results(history)
+        latest_tool_results = self._extract_latest_tool_results(branch_messages)
         if latest_tool_results is not None:
             grounding_instruction = self._build_tool_grounding_instruction(latest_tool_results)
 
@@ -359,17 +484,21 @@ Based on the above instructions, answer the user's questions below."""
             tool_descs = "\n".join(f"- {t.name}: {t.description}" for t in tools)
             tools_instruction = f"""
 
-You have access to these tools:
+You have access to these tools (each line is: tool name, then what it does — use this to decide if a tool is appropriate):
 {tool_descs}
 
 If tool data is needed, emit exactly: [TOOL_CALL:ToolName] (optional params JSON).
+The ToolName MUST be copied character-for-character from the text before the first ":" on one of the lines above
+(do not invent, translate, or rename tools — e.g. if the line is "- My KB: ..." then use [TOOL_CALL:My KB]).
 When emitting a tool call, output ONLY tool-call line(s).
 If a tool needs parameters, include inline JSON on the same line:
 [TOOL_CALL:ToolName] | {{"key":"value"}}
 For Trend Context Search, ALWAYS provide query, e.g.:
 [TOOL_CALL:Trend Context Search] | {{"query":"baseball"}}
 For Nano Banana, ALWAYS provide prompt.
-If user uploaded an image, also include image_id from [IMAGE_ID:...] markers in history."""
+If user uploaded an image, also include image_id from [IMAGE_ID:...] markers in history.
+For Knowledge Base search, ALWAYS provide query (the question or keywords), e.g.:
+[TOOL_CALL:Knowledge Base] | {{"query":"What is attention in transformers?"}}"""
         else:
             tools_instruction = """
 
@@ -379,25 +508,30 @@ If any earlier instruction conflicts with the user's latest question, prioritize
 Do NOT explain tool decisions, planning steps, or internal reasoning.
 Do NOT mention whether you invoked or skipped a tool unless the user explicitly asked about tools/traces."""
 
-        return f"""{agent.system_prompt}
-{tools_instruction}
-{grounding_instruction}
+        parts: list[str] = [(agent.system_prompt or "").rstrip()]
+        if tools_instruction.strip():
+            parts.append(tools_instruction.strip())
+        if grounding_instruction.strip():
+            parts.append(grounding_instruction.strip())
+        parts.extend(
+            [
+                CHAT_HISTORY_INTRO,
+                history_text,
+                CHAT_QUESTION_INTRO,
+                (latest_user_question or "").strip() or "(empty)",
+            ]
+        )
+        return "\n\n".join(parts).strip()
 
-Latest user question (highest priority to answer exactly):
-{latest_user_question}
-"""
-
-    async def _invoke_agent_message(
+    async def _invoke_with_system_prompt(
         self,
         agent: Agent,
-        history: list[BaseMessage],
-        tools: List[Tool],
-        allow_tool_calls: bool,
+        system_prompt: str,
+        branch_messages: list[BaseMessage],
     ) -> AIMessage:
-        """Invoke model with current history and runtime system prompt."""
+        """Single LLM call: one system message + in-turn branch messages only (no duplicate chat history)."""
         temperature = float(agent.temperature)
-        system_prompt = self._build_runtime_system_prompt(agent, tools, history, allow_tool_calls)
-        prompt_messages: list[BaseMessage] = [SystemMessage(content=system_prompt)] + history
+        prompt_messages: list[BaseMessage] = [SystemMessage(content=system_prompt)] + branch_messages
         if agent.model.startswith("bedrock:"):
             model_id = agent.model.split("bedrock:", 1)[1].strip()
             if not model_id:
@@ -467,6 +601,27 @@ Latest user question (highest priority to answer exactly):
                 lines.append(f"[IMAGE_ID:{generated_id}]")
             lines.append(f"[IMAGE_URL:{generated_url}]")
             return "\n".join(lines)
+        matches = result.get("matches") if isinstance(result, dict) else None
+        if isinstance(matches, list) and matches:
+            parts: list[str] = []
+            for i, m in enumerate(matches[:8], start=1):
+                if not isinstance(m, dict):
+                    continue
+                txt = m.get("chunk_text")
+                src = m.get("document_name") or m.get("chunk_id")
+                score = m.get("score")
+                if isinstance(txt, str) and txt.strip():
+                    head = f"[{i}]"
+                    if isinstance(src, str) and src.strip():
+                        head += f" ({src.strip()})"
+                    if score is not None:
+                        if isinstance(score, (int, float)):
+                            head += f" score={float(score):.4f}"
+                        else:
+                            head += f" score={score}"
+                    parts.append(f"{head}\n{txt.strip()[:1200]}")
+            if parts:
+                return "\n\n".join(parts)
         if isinstance(trends, list) and trends:
             trend_names: list[str] = []
             for item in trends[:5]:
@@ -520,6 +675,9 @@ Latest user question (highest priority to answer exactly):
         if tool_key == "trend context search":
             if not isinstance(merged.get("query"), str) or not merged.get("query", "").strip():
                 merged["query"] = latest_question
+        if tool_key == "knowledge base":
+            if not isinstance(merged.get("query"), str) or not merged.get("query", "").strip():
+                merged["query"] = latest_question
         is_image_tool = tool_key == "nano banana" or ("image" in tool_key and "generator" in tool_key)
         if is_image_tool:
             if not isinstance(merged.get("prompt"), str) or not merged.get("prompt", "").strip():
@@ -568,6 +726,21 @@ Latest user question (highest priority to answer exactly):
             )
             if asks_for_trends:
                 return (google_trends_tool.name, {"geo": "US", "limit": 20})
+
+        kb_tool = by_impl.get("knowledge base") or by_name.get("Knowledge Base")
+        if kb_tool and any(
+            phrase in lower_q
+            for phrase in (
+                "knowledge base",
+                "my documents",
+                "my index",
+                "in the lecture",
+                "in the pdf",
+                "what does the material say",
+                "according to the notes",
+            )
+        ):
+            return (kb_tool.name, {"query": latest_question, "top_k": 5})
 
         nano_tool = by_impl.get("nano banana") or by_name.get("Nano Banana")
         if not nano_tool:
@@ -668,51 +841,169 @@ Latest user question (highest priority to answer exactly):
                     clean_messages.append(SystemMessage(content=content))
         return clean_messages
 
-    async def _run_agentic_loop(self, agent: Agent, messages: List[BaseMessage]) -> list[BaseMessage]:
-        """Run strict classical flow: ask LLM -> optional one tool call -> final LLM answer."""
+    def _is_tool_call_only_assistant_text(self, text: str) -> bool:
+        """True if content is empty or only [TOOL_CALL:...] lines (no user-facing prose)."""
+        flat = self._flatten_message_content(text).strip()
+        if not flat:
+            return True
+        for line in flat.splitlines():
+            ln = line.strip()
+            if not ln:
+                continue
+            if "[TOOL_CALL:" not in ln or not TOOL_CALL_PATTERN.search(ln):
+                return False
+        return True
+
+    def _pick_visible_assistant_reply(
+        self,
+        final_msg: AIMessage,
+        planner_content: str,
+        branch: list[BaseMessage],
+    ) -> AIMessage:
+        """Prefer a normal final answer; otherwise tool JSON fallback, then planner text."""
+        final_text = self._flatten_message_content(getattr(final_msg, "content", None)).strip()
+        planner_text = self._flatten_message_content(planner_content).strip()
+        tool_fb = self._build_fallback_answer_from_tool_result(branch)
+        bad_tool_fb = tool_fb == "I could not generate a final answer from tool output."
+
+        if final_text and not self._is_tool_call_only_assistant_text(final_text):
+            return final_msg
+
+        if tool_fb and not bad_tool_fb:
+            return AIMessage(content=tool_fb)
+
+        if planner_text and not self._is_tool_call_only_assistant_text(planner_text):
+            return AIMessage(content=planner_text)
+
+        return AIMessage(
+            content=final_text or planner_text or (tool_fb if not bad_tool_fb else "") or "No response generated."
+        )
+
+    async def _run_agentic_loop(
+        self, agent: Agent, messages: List[BaseMessage]
+    ) -> tuple[AIMessage, list[BaseMessage], list[dict[str, Any]]]:
+        """Planner -> optional tool -> final answer. Chat history is only in the system prompt."""
         tools = self.db.query(Tool).filter(Tool.agent_id == agent.id).all()
-        history = self._normalize_messages(messages)
+        full_history = self._normalize_messages(messages)
+        prior_turns, latest_q = self._split_prior_and_latest_user(full_history)
+        history_for_infer = list(prior_turns) + [HumanMessage(content=latest_q)]
         tool_by_name = {t.name: t for t in tools}
+        branch: list[BaseMessage] = []
+        trace_steps: list[dict[str, Any]] = []
 
-        # Phase 1: planner turn (tool call allowed)
-        planner_msg = await self._invoke_agent_message(agent, history, tools, allow_tool_calls=True)
-        history.append(planner_msg)
-        planner_content = getattr(planner_msg, "content", "") or ""
+        max_tok = int(getattr(settings, "CHAT_HISTORY_MAX_TOKENS", 8000) or 8000)
+        history_text_display = self._trim_history_by_tokens(
+            self._format_turns_as_history_text(prior_turns), max_tok
+        ) or "(No prior messages.)"
 
-        first_tool_call = self._extract_first_tool_call(planner_content if isinstance(planner_content, str) else "")
+        sys_planner = self._build_runtime_system_prompt(
+            agent, tools, prior_turns, latest_q, branch, allow_tool_calls=True
+        )
+        planner_msg = await self._invoke_with_system_prompt(agent, sys_planner, branch)
+        branch.append(planner_msg)
+        planner_content = self._flatten_message_content(getattr(planner_msg, "content", None))
+
+        trace_steps.extend(
+            [
+                {
+                    "type": "system_prompt",
+                    "content": sys_planner,
+                    "label": "System prompt (planning turn)",
+                },
+                {
+                    "type": "conversation_history",
+                    "content": history_text_display,
+                    "label": "Conversation history",
+                },
+                {"type": "user_question", "content": latest_q, "label": "User question"},
+                {"type": "agent_thinking", "content": planner_content, "label": "Agent thinking"},
+            ]
+        )
+
+        first_tool_call = self._extract_first_tool_call(planner_content)
         if not first_tool_call:
-            first_tool_call = self._auto_select_tool_call(tools, history)
-            if not first_tool_call:
-                final_msg = await self._invoke_agent_message(agent, history, [], allow_tool_calls=False)
-                history.append(final_msg)
-                return history
+            first_tool_call = self._auto_select_tool_call(tools, history_for_infer)
+
+        if not first_tool_call:
+            sys_final = self._build_runtime_system_prompt(
+                agent, tools, prior_turns, latest_q, branch, allow_tool_calls=False
+            )
+            trace_steps.append(
+                {
+                    "type": "system_prompt",
+                    "content": sys_final,
+                    "label": "System prompt (final turn)",
+                }
+            )
+            final_msg = await self._invoke_with_system_prompt(agent, sys_final, branch)
+            final_msg = self._pick_visible_assistant_reply(final_msg, planner_content, branch)
+            branch.append(final_msg)
+            final_raw = self._flatten_message_content(getattr(final_msg, "content", None))
+            trace_steps.append(
+                {"type": "final_response", "content": final_raw, "label": "Final response"}
+            )
+            return final_msg, history_for_infer + branch, trace_steps
 
         tool_name, params = first_tool_call
-        tool = tool_by_name.get(tool_name)
+        tool = _resolve_attached_tool(tool_by_name, tool_name)
         tool_key = (tool.implementation or tool.name) if tool else tool_name
-        params = self._infer_missing_tool_params(tool_name, params, history, tool_implementation=tool_key)
+        params = self._infer_missing_tool_params(
+            tool_name, params, history_for_infer, tool_implementation=tool_key
+        )
+        trace_steps.append(
+            {
+                "type": "tool_call",
+                "content": f"Tool: {tool_name}\nParameters:\n{json.dumps(params, indent=2)}",
+                "label": "Tool call",
+                "metadata": {"tool": tool_name, "parameters": params},
+            }
+        )
         if tool:
             result = ToolExecutor.execute(tool, params)
             tool_payload = [{"tool": tool_name, "result": result}]
         else:
-            tool_payload = [{"tool": tool_name, "error": f"Unknown tool: {tool_name}"}]
+            known = ", ".join(repr(n) for n in tool_by_name.keys()) or "(none — connect tools in Create Agent)"
+            tool_payload = [
+                {
+                    "tool": tool_name,
+                    "error": f"Unknown tool: {tool_name}. Attached tools for this agent (exact names): {known}",
+                }
+            ]
 
-        history.append(
-            SystemMessage(
-                content=f"[TOOL RESULT]\n{json.dumps(tool_payload, indent=2)}\n\nUse the above tool result to answer the user."
-            )
+        tool_result_body = (
+            f"[TOOL RESULT]\n{json.dumps(tool_payload, indent=2)}\n\n"
+            "Use the above tool result to answer the user."
+        )
+        branch.append(SystemMessage(content=tool_result_body))
+        trace_steps.append(
+            {
+                "type": "tool_result",
+                "content": json.dumps(tool_payload, indent=2),
+                "label": "Tool result (JSON)",
+            }
         )
 
-        # Phase 2: final answer turn (tool calls disallowed)
-        final_msg = await self._invoke_agent_message(agent, history, [], allow_tool_calls=False)
-        final_content = getattr(final_msg, "content", "") or ""
-        if isinstance(final_content, str) and TOOL_CALL_PATTERN.search(final_content):
-            final_msg = AIMessage(content=self._build_fallback_answer_from_tool_result(history))
-        elif not isinstance(final_content, str) or not final_content.strip():
-            final_msg = AIMessage(content=self._build_fallback_answer_from_tool_result(history))
-        history.append(final_msg)
-
-        return history
+        sys_final = self._build_runtime_system_prompt(
+            agent, tools, prior_turns, latest_q, branch, allow_tool_calls=False
+        )
+        trace_steps.append(
+            {
+                "type": "system_prompt",
+                "content": sys_final,
+                "label": "System prompt (final turn)",
+            }
+        )
+        final_msg = await self._invoke_with_system_prompt(agent, sys_final, branch)
+        final_msg = self._pick_visible_assistant_reply(final_msg, planner_content, branch)
+        branch.append(final_msg)
+        trace_steps.append(
+            {
+                "type": "final_response",
+                "content": self._flatten_message_content(getattr(final_msg, "content", None)),
+                "label": "Final response",
+            }
+        )
+        return final_msg, history_for_infer + branch, trace_steps
     
     def _tools_node(self, tools: List[Tool]):
         """Tools node that executes built-in tools."""
@@ -736,12 +1027,18 @@ Latest user question (highest priority to answer exactly):
                         params = json.loads(params_str)
                     except json.JSONDecodeError:
                         pass
-                tool = tool_by_name.get(tool_name)
+                tool = _resolve_attached_tool(tool_by_name, tool_name)
                 if tool:
                     result = ToolExecutor.execute(tool, params)
                     results.append({"tool": tool_name, "result": result})
                 else:
-                    results.append({"tool": tool_name, "error": f"Unknown tool: {tool_name}"})
+                    known = ", ".join(repr(n) for n in tool_by_name.keys()) or "(none attached)"
+                    results.append(
+                        {
+                            "tool": tool_name,
+                            "error": f"Unknown tool: {tool_name}. Attached tools for this agent (use exact name): {known}",
+                        }
+                    )
             # Inject tool result as a message so agent can use it
             result_content = json.dumps(results, indent=2)
             tool_result_msg = SystemMessage(
@@ -771,9 +1068,9 @@ Latest user question (highest priority to answer exactly):
     ) -> AsyncIterator[str]:
         """Execute agent with given messages."""
         try:
-            all_messages = await self._run_agentic_loop(agent, messages)
-            response, _ = self._build_trace_and_response(all_messages)
-            response = self._sanitize_user_visible_response(response, all_messages)
+            final_msg, hist, _trace = await self._run_agentic_loop(agent, messages)
+            response = str(getattr(final_msg, "content", "") or "")
+            response = self._sanitize_user_visible_response(response, hist)
             if stream and len(response) > 100:
                 for i in range(0, len(response), 50):
                     yield response[i:i + 50]
@@ -796,9 +1093,9 @@ Latest user question (highest priority to answer exactly):
         trace_steps: list[dict[str, Any]] | None = [] if include_trace else None
 
         try:
-            all_messages = await self._run_agentic_loop(agent, messages)
-            response, built_trace = self._build_trace_and_response(all_messages)
-            response = self._sanitize_user_visible_response(response, all_messages)
+            final_msg, hist, built_trace = await self._run_agentic_loop(agent, messages)
+            response = str(getattr(final_msg, "content", "") or "")
+            response = self._sanitize_user_visible_response(response, hist)
             if include_trace:
                 trace_steps = built_trace
         except Exception as e:
@@ -806,36 +1103,13 @@ Latest user question (highest priority to answer exactly):
             error_str = f"Error: {str(e)}"
             print(f"Execution error: {error_str}\n{traceback.format_exc()}")
             response = f"I apologize, but I encountered an error: {error_str}"
-            trace_steps = trace_steps or []
+            if trace_steps is not None:
+                trace_steps = [
+                    {
+                        "type": "final_response",
+                        "content": error_str,
+                        "label": "Error",
+                    }
+                ]
 
         return response, trace_steps
-
-    def _build_trace_and_response(self, all_messages: list) -> tuple[str, list[dict[str, Any]]]:
-        """Build trace steps from messages and extract final response."""
-        trace_steps: list[dict[str, Any]] = []
-        final_response = ""
-
-        for msg in all_messages:
-            content = ""
-            if isinstance(msg, dict):
-                content = msg.get("content", "") or ""
-            elif hasattr(msg, "content"):
-                content = getattr(msg, "content", "") or ""
-            content = str(content) if content else ""
-
-            if not content.strip():
-                continue
-
-            if isinstance(msg, HumanMessage) or (isinstance(msg, dict) and msg.get("type") == "human"):
-                trace_steps.append({"type": "user_input", "content": content, "label": "User Input"})
-            elif isinstance(msg, AIMessage) or (isinstance(msg, dict) and msg.get("type") == "ai"):
-                if "[TOOL_CALL:" in content:
-                    trace_steps.append({"type": "tool_call", "content": content, "label": "Tool Call"})
-                else:
-                    trace_steps.append({"type": "agent_response", "content": content, "label": "Agent Response"})
-                    final_response = content
-            elif isinstance(msg, SystemMessage) or (isinstance(msg, dict) and msg.get("type") == "system"):
-                if "[TOOL RESULT]" in content:
-                    trace_steps.append({"type": "tool_result", "content": content, "label": "Tool Result"})
-
-        return final_response or "No response generated", trace_steps

@@ -13,7 +13,7 @@ from app.schemas.pydantic_models import (
 )
 from app.services.tool_service import ToolService
 from app.services.tool_executor import ToolExecutor
-from tools.builtin.registry import list_available_builtin_tools
+from tools.builtin.registry import KNOWLEDGE_BASE_NAME, list_available_builtin_tools
 
 router = APIRouter(prefix="/tools", tags=["tools"])
 
@@ -61,12 +61,30 @@ async def create_builtin_tool(req: CreateBuiltinToolRequest, db: Session = Depen
         )
     template = available[req.builtin_name]
     tool_name = (req.name or req.builtin_name).strip() or req.builtin_name
+    tool_description = (req.description or "").strip() or str(template.get("description") or "").strip()
+    if not tool_description:
+        tool_description = req.builtin_name
+    params_out: dict = dict(template.get("parameters") or {})
+    if req.builtin_name == KNOWLEDGE_BASE_NAME:
+        idx = (req.knowledge_base_index or "").strip()
+        if not idx:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="knowledge_base_index is required for the Knowledge Base tool (pick an index from a completed recipe).",
+            )
+        params_out["collection_name"] = idx
+        if req.embedding_model and req.embedding_model.strip():
+            params_out["embedding_model"] = req.embedding_model.strip()
+        if req.embedding_provider and req.embedding_provider.strip():
+            params_out["embedding_provider"] = req.embedding_provider.strip().lower()
+        if "top_k" not in params_out:
+            params_out["top_k"] = 5
     tool = ToolCreate(
         name=tool_name,
-        description=template["description"],
+        description=tool_description,
         tool_type="builtin",
         implementation=req.builtin_name,  # Store builtin type for execution lookup
-        parameters=template.get("parameters"),
+        parameters=params_out,
         agent_id=req.agent_id,
     )
     existing = ToolService.get_tool_by_name(db, tool.name)

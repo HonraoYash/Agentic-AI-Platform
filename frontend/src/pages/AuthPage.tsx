@@ -31,8 +31,8 @@ function Input({
       onChange={(e) => onChange(e.target.value)}
       disabled={disabled}
       autoComplete={autoComplete}
-      className="w-full px-4 py-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder-white/30
-                 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500
+      className="w-full px-4 py-3 rounded-xl bg-platform-canvas border border-platform-border-input text-platform-ink placeholder:text-platform-placeholder
+                 focus:outline-none focus:border-platform-accent focus:ring-1 focus:ring-platform-accent
                  disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 text-sm"
     />
   );
@@ -61,14 +61,14 @@ function PasswordInput({
         onChange={(e) => onChange(e.target.value)}
         disabled={disabled}
         autoComplete={autoComplete}
-        className="w-full px-4 py-3 pr-12 rounded-xl bg-white/5 border border-white/10 text-white placeholder-white/30
-                   focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500
+        className="w-full px-4 py-3 pr-12 rounded-xl bg-platform-canvas border border-platform-border-input text-platform-ink placeholder:text-platform-placeholder
+                   focus:outline-none focus:border-platform-accent focus:ring-1 focus:ring-platform-accent
                    disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 text-sm"
       />
       <button
         type="button"
         onClick={() => setShow((s) => !s)}
-        className="absolute right-3 top-1/2 -translate-y-1/2 text-white/40 hover:text-white/70 transition-colors"
+        className="absolute right-3 top-1/2 -translate-y-1/2 text-platform-muted hover:text-platform-ink transition-colors"
         tabIndex={-1}
       >
         {show ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -96,10 +96,10 @@ function PrimaryButton({
       onClick={onClick}
       disabled={loading || disabled}
       className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl
-                 bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700
-                 text-white font-medium text-sm
+                 bg-platform-accent hover:bg-platform-accent-hover active:opacity-90
+                 text-platform-accent-text font-medium text-sm
                  disabled:opacity-50 disabled:cursor-not-allowed
-                 transition-all duration-200 shadow-lg shadow-indigo-900/30"
+                 transition-all duration-200 shadow-md"
     >
       {loading ? <Loader2 size={16} className="animate-spin" /> : children}
     </button>
@@ -113,8 +113,8 @@ function GoogleButton({ onClick, disabled }: { onClick: () => void; disabled?: b
       onClick={onClick}
       disabled={disabled}
       className="w-full flex items-center justify-center gap-3 px-4 py-3 rounded-xl
-                 bg-white/5 hover:bg-white/10 border border-white/10 hover:border-white/20
-                 text-white/80 hover:text-white font-medium text-sm
+                 bg-platform-sidebar hover:bg-platform-hover border border-platform-border
+                 text-platform-muted hover:text-platform-ink font-medium text-sm
                  disabled:opacity-50 disabled:cursor-not-allowed
                  transition-all duration-200"
     >
@@ -132,7 +132,7 @@ function GoogleButton({ onClick, disabled }: { onClick: () => void; disabled?: b
 
 function ErrorBanner({ message }: { message: string }) {
   return (
-    <div className="flex items-start gap-3 px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
+    <div className="flex items-start gap-3 px-4 py-3 rounded-xl bg-platform-error/10 border border-platform-error/25 text-platform-error text-sm">
       <AlertCircle size={16} className="mt-0.5 shrink-0" />
       <span>{message}</span>
     </div>
@@ -141,7 +141,7 @@ function ErrorBanner({ message }: { message: string }) {
 
 function SuccessBanner({ message }: { message: string }) {
   return (
-    <div className="flex items-start gap-3 px-4 py-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-sm">
+    <div className="flex items-start gap-3 px-4 py-3 rounded-xl bg-platform-success/10 border border-platform-success/25 text-platform-success text-sm">
       <CheckCircle2 size={16} className="mt-0.5 shrink-0" />
       <span>{message}</span>
     </div>
@@ -204,7 +204,7 @@ function SignInForm({
         <button
           type="button"
           onClick={onForgotPassword}
-          className="text-xs text-indigo-400 hover:text-indigo-300 transition-colors"
+          className="text-xs text-platform-accent hover:opacity-80 transition-colors"
         >
           Forgot password?
         </button>
@@ -215,15 +215,15 @@ function SignInForm({
       </PrimaryButton>
 
       <div className="relative flex items-center gap-3">
-        <div className="flex-1 h-px bg-white/10" />
-        <span className="text-white/30 text-xs">or</span>
-        <div className="flex-1 h-px bg-white/10" />
+        <div className="flex-1 h-px bg-platform-border" />
+        <span className="text-platform-muted text-xs">or</span>
+        <div className="flex-1 h-px bg-platform-border" />
       </div>
 
       <GoogleButton onClick={() => { void handleGoogle(); }} disabled={googleLoading || loading} />
 
       {googleLoading && (
-        <p className="text-center text-xs text-white/40">Redirecting to Google…</p>
+        <p className="text-center text-xs text-platform-muted">Redirecting to Google…</p>
       )}
     </form>
   );
@@ -290,7 +290,7 @@ function SignUpForm({
   return (
     <form onSubmit={(e) => { void handleSubmit(e); }} className="space-y-4">
       {orgName && (
-        <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 text-xs">
+        <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-violet-50 border border-platform-border text-platform-accent text-xs">
           <CheckCircle2 size={14} />
           You've been invited to join <strong>{orgName}</strong>
         </div>
@@ -337,9 +337,9 @@ function SignUpForm({
           </PrimaryButton>
 
           <div className="relative flex items-center gap-3">
-            <div className="flex-1 h-px bg-white/10" />
-            <span className="text-white/30 text-xs">or</span>
-            <div className="flex-1 h-px bg-white/10" />
+            <div className="flex-1 h-px bg-platform-border" />
+            <span className="text-platform-muted text-xs">or</span>
+            <div className="flex-1 h-px bg-platform-border" />
           </div>
 
           <GoogleButton onClick={() => { void handleGoogle(); }} disabled={googleLoading || loading} />
@@ -375,7 +375,7 @@ function ForgotPasswordForm({ onBack }: { onBack: () => void }) {
         <button
           type="button"
           onClick={onBack}
-          className="w-full text-center text-sm text-indigo-400 hover:text-indigo-300 transition-colors"
+          className="w-full text-center text-sm text-platform-accent hover:opacity-80 transition-colors"
         >
           ← Back to sign in
         </button>
@@ -386,7 +386,7 @@ function ForgotPasswordForm({ onBack }: { onBack: () => void }) {
   return (
     <form onSubmit={(e) => { void handleSubmit(e); }} className="space-y-4">
       {error && <ErrorBanner message={error} />}
-      <p className="text-white/50 text-sm">
+      <p className="text-platform-muted text-sm">
         Enter your email and we'll send you a link to reset your password.
       </p>
       <Input
@@ -403,7 +403,7 @@ function ForgotPasswordForm({ onBack }: { onBack: () => void }) {
       <button
         type="button"
         onClick={onBack}
-        className="w-full text-center text-sm text-white/40 hover:text-white/60 transition-colors"
+        className="w-full text-center text-sm text-platform-muted hover:text-platform-ink transition-colors"
       >
         ← Back to sign in
       </button>
@@ -434,8 +434,8 @@ export default function AuthPage() {
 
   if (loading) {
     return (
-      <div className="h-screen bg-[#0a0a0f] flex items-center justify-center">
-        <Loader2 size={32} className="text-indigo-500 animate-spin" />
+      <div className="h-screen bg-platform-canvas flex items-center justify-center">
+        <Loader2 size={32} className="text-platform-accent animate-spin" />
       </div>
     );
   }
@@ -453,49 +453,59 @@ export default function AuthPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#0a0a0f] flex">
+    <div className="min-h-screen bg-platform-canvas flex">
 
       {/* ── Left branding panel ───────────────────────────────────────── */}
       <div className="hidden lg:flex lg:w-[45%] relative overflow-hidden flex-col justify-between p-12
-                      bg-gradient-to-br from-[#0d0d1a] via-[#111130] to-[#0a0a0f]
-                      border-r border-white/5">
+                      bg-platform-sidebar
+                      border-r border-platform-border">
 
         {/* Subtle grid background */}
         <div
           className="absolute inset-0 opacity-[0.03]"
           style={{
-            backgroundImage: `linear-gradient(#6366f1 1px, transparent 1px),
-                              linear-gradient(90deg, #6366f1 1px, transparent 1px)`,
+            backgroundImage: `linear-gradient(var(--accent) 1px, transparent 1px),
+                              linear-gradient(90deg, var(--accent) 1px, transparent 1px)`,
             backgroundSize: '60px 60px',
           }}
         />
 
         {/* Glow orb */}
-        <div className="absolute -top-40 -left-40 w-96 h-96 bg-indigo-600/20 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute bottom-0 right-0 w-64 h-64 bg-violet-600/10 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute -top-40 -left-40 w-96 h-96 bg-violet-200/40 rounded-full blur-3xl pointer-events-none" />
+        <div className="absolute bottom-0 right-0 w-64 h-64 bg-violet-100/80 rounded-full blur-3xl pointer-events-none" />
 
         {/* Logo */}
         <div className="relative flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-indigo-600 flex items-center justify-center shadow-lg shadow-indigo-900/50">
-            <Bot size={20} className="text-white" />
+          <div
+            className="w-10 h-10 rounded-xl flex items-center justify-center shadow-md"
+            style={{
+              backgroundColor: 'color-mix(in srgb, var(--text-highlight) 16%, transparent)',
+            }}
+          >
+            <Bot size={20} className="text-platform-highlight" />
           </div>
           <div>
-            <p className="text-white font-semibold text-sm leading-none">Agentic AI</p>
-            <p className="text-white/40 text-xs mt-0.5">Platform</p>
+            <p className="text-platform-highlight font-semibold text-sm leading-none">FlowRAG</p>
+            <p
+              className="text-xs mt-0.5 font-medium"
+              style={{ color: 'color-mix(in srgb, var(--text-highlight) 72%, var(--text-muted))' }}
+            >
+              Agentic AI Platform
+            </p>
           </div>
         </div>
 
         {/* Hero copy */}
         <div className="relative space-y-6">
           <div className="space-y-3">
-            <h1 className="text-4xl font-bold text-white leading-tight">
+            <h1 className="text-4xl font-bold text-platform-ink leading-tight">
               Build AI agents
               <br />
-              <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-400 to-violet-400">
+              <span className="text-transparent bg-clip-text bg-gradient-to-r from-[var(--accent)] to-violet-500">
                 without code.
               </span>
             </h1>
-            <p className="text-white/50 text-base leading-relaxed max-w-xs">
+            <p className="text-platform-muted text-base leading-relaxed max-w-xs">
               Design, deploy, and manage intelligent workflows your team can use — no engineering required.
             </p>
           </div>
@@ -508,8 +518,8 @@ export default function AuthPage() {
               'Multi-model support',
               'Enterprise-grade security',
             ].map((feat) => (
-              <li key={feat} className="flex items-center gap-3 text-white/60 text-sm">
-                <div className="w-1.5 h-1.5 rounded-full bg-indigo-500 shrink-0" />
+              <li key={feat} className="flex items-center gap-3 text-platform-muted text-sm">
+                <div className="w-1.5 h-1.5 rounded-full bg-platform-accent shrink-0" />
                 {feat}
               </li>
             ))}
@@ -517,8 +527,8 @@ export default function AuthPage() {
         </div>
 
         {/* Footer */}
-        <p className="relative text-white/20 text-xs">
-          © {new Date().getFullYear()} Agentic AI Platform. All rights reserved.
+        <p className="relative text-platform-muted text-xs">
+          © {new Date().getFullYear()} FlowRAG. All rights reserved.
         </p>
       </div>
 
@@ -528,16 +538,29 @@ export default function AuthPage() {
 
           {/* Mobile logo */}
           <div className="lg:hidden flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center">
-              <Bot size={16} className="text-white" />
+            <div
+              className="w-8 h-8 rounded-lg flex items-center justify-center"
+              style={{
+                backgroundColor: 'color-mix(in srgb, var(--text-highlight) 16%, transparent)',
+              }}
+            >
+              <Bot size={16} className="text-platform-highlight" />
             </div>
-            <p className="text-white font-semibold text-sm">Agentic AI Platform</p>
+            <p className="text-sm font-semibold leading-tight">
+              <span className="text-platform-highlight block">FlowRAG</span>
+              <span
+                className="text-xs font-medium"
+                style={{ color: 'color-mix(in srgb, var(--text-highlight) 72%, var(--text-muted))' }}
+              >
+                Agentic AI Platform
+              </span>
+            </p>
           </div>
 
           {/* Header */}
           <div className="space-y-1">
-            <h2 className="text-2xl font-bold text-white">{titles[mode]}</h2>
-            <p className="text-white/40 text-sm">{subtitles[mode]}</p>
+            <h2 className="text-2xl font-bold text-platform-ink">{titles[mode]}</h2>
+            <p className="text-platform-muted text-sm">{subtitles[mode]}</p>
           </div>
 
           {/* Form */}
@@ -557,24 +580,24 @@ export default function AuthPage() {
 
           {/* Sign in ↔ sign up toggle */}
           {mode === 'signin' && (
-            <p className="text-center text-sm text-white/40">
+            <p className="text-center text-sm text-platform-muted">
               Don't have an account?{' '}
               <button
                 type="button"
                 onClick={() => setMode('signup')}
-                className="text-indigo-400 hover:text-indigo-300 font-medium transition-colors"
+                className="text-platform-accent hover:opacity-80 font-medium transition-colors"
               >
                 Create account
               </button>
             </p>
           )}
           {mode === 'signup' && (
-            <p className="text-center text-sm text-white/40">
+            <p className="text-center text-sm text-platform-muted">
               Already have an account?{' '}
               <button
                 type="button"
                 onClick={() => setMode('signin')}
-                className="text-indigo-400 hover:text-indigo-300 font-medium transition-colors"
+                className="text-platform-accent hover:opacity-80 font-medium transition-colors"
               >
                 Sign in
               </button>

@@ -27,6 +27,7 @@ class ConversationCreate(BaseModel):
 class MessageCreate(BaseModel):
     role: str   # user | assistant | system
     content: str
+    trace: list[dict[str, Any]] | None = None  # assistant-only: execution trace from /chat
 
 
 class ConversationResponse(BaseModel):
@@ -100,12 +101,19 @@ async def add_message(
     conv = ConversationService.get(db, cid)
     if not conv:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found.")
-    msg = ConversationService.add_message(db, cid, role=payload.role, content=payload.content)
+    msg = ConversationService.add_message(
+        db,
+        cid,
+        role=payload.role,
+        content=payload.content,
+        trace=payload.trace,
+    )
     return {
         "id": str(msg.id),
         "role": msg.role,
         "content": msg.content,
         "timestamp": msg.created_at.isoformat() if msg.created_at else None,
+        "trace": msg.trace_json,
     }
 
 

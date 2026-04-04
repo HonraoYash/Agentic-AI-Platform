@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Save, Loader2, Brain } from 'lucide-react';
+import { Save, Loader2, Brain, Hash } from 'lucide-react';
 import { agentsAPI, toolsAPI, chatAPI, modelsAPI } from '../services/api';
 import AgentsPanel from './AgentsPanel';
 import TraceModal from './TraceModal';
@@ -10,6 +10,14 @@ interface CreateAgentProps {
 }
 
 type TabType = 'prompt' | 'tool' | 'test';
+
+const KNOWLEDGE_BASE_IMPL = 'Knowledge Base';
+
+function clampTopK(value: unknown): number {
+  const n = typeof value === 'number' ? value : parseInt(String(value ?? ''), 10);
+  if (!Number.isFinite(n)) return 5;
+  return Math.max(1, Math.min(20, Math.round(n)));
+}
 
 interface Model {
   id: string;
@@ -23,6 +31,8 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
   const [selectedModel, setSelectedModel] = useState<string>('');
   const [systemPrompt, setSystemPrompt] = useState('');
   const [selectedTools, setSelectedTools] = useState<number[]>([]);
+  /** Per Knowledge Base tool id: max vector hits (1–20). Persisted in Tool.parameters.top_k */
+  const [toolTopK, setToolTopK] = useState<Record<number, number>>({});
   const [testQuestion, setTestQuestion] = useState('');
   const [testResponse, setTestResponse] = useState('');
   const [testLoading, setTestLoading] = useState(false);
@@ -151,16 +161,25 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
       setSelectedModel(models.length > 0 ? models[0].id : '');
       setSystemPrompt('');
       setSelectedTools([]);
+      setToolTopK({});
     }
   };
 
   const loadAgentTools = async (agentId: number) => {
     try {
       const response = await toolsAPI.getByAgent(agentId);
-      setSelectedTools(response.data.map(tool => tool.id));
+      setSelectedTools(response.data.map((tool) => tool.id));
+      const nextTopK: Record<number, number> = {};
+      for (const t of response.data) {
+        if (t.implementation === KNOWLEDGE_BASE_IMPL) {
+          nextTopK[t.id] = clampTopK(t.parameters?.top_k);
+        }
+      }
+      setToolTopK(nextTopK);
     } catch (error) {
       console.error('Error loading agent tools:', error);
       setSelectedTools([]);
+      setToolTopK({});
     }
   };
 
@@ -209,15 +228,24 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
         console.log('Agent created:', savedAgent);
       }
 
-      // Update tools if any selected
-      if (selectedTools.length > 0 && savedAgent) {
+      // Attach tools to agent; Knowledge Base tools also persist top_k in parameters (merged)
+      if (savedAgent) {
         for (const toolId of selectedTools) {
           try {
-            await toolsAPI.update(toolId, { agent_id: savedAgent.id });
+            const t = tools.find((x) => x.id === toolId);
+            if (t?.implementation === KNOWLEDGE_BASE_IMPL) {
+              const k = clampTopK(toolTopK[toolId] ?? t.parameters?.top_k);
+              const mergedParams = { ...(t.parameters || {}), top_k: k };
+              await toolsAPI.update(toolId, { agent_id: savedAgent.id, parameters: mergedParams });
+            } else {
+              await toolsAPI.update(toolId, { agent_id: savedAgent.id });
+            }
           } catch (error) {
             console.error(`Error connecting tool ${toolId}:`, error);
           }
         }
+        await loadTools();
+        await loadAgentTools(savedAgent.id);
       }
 
       setCurrentAgent(savedAgent);
@@ -294,11 +322,22 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
   const handleConnectTool = (toolId: number) => {
     if (!selectedTools.includes(toolId)) {
       setSelectedTools([...selectedTools, toolId]);
+      const t = tools.find((x) => x.id === toolId);
+      if (t?.implementation === KNOWLEDGE_BASE_IMPL) {
+        setToolTopK((prev) => ({
+          ...prev,
+          [toolId]: prev[toolId] ?? clampTopK(t.parameters?.top_k),
+        }));
+      }
     }
   };
 
   const handleDisconnectTool = (toolId: number) => {
-    setSelectedTools(selectedTools.filter(id => id !== toolId));
+    setSelectedTools(selectedTools.filter((id) => id !== toolId));
+    setToolTopK((prev) => {
+      const { [toolId]: _, ...rest } = prev;
+      return rest;
+    });
   };
 
   const handleTest = async () => {
@@ -360,7 +399,7 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
   ];
 
   return (
-    <div className="flex-1 flex bg-gray-900 h-screen">
+    <div className="flex-1 flex bg-platform-canvas h-screen">
       {/* Agents Panel */}
       <AgentsPanel
         agents={allAgents}
@@ -371,10 +410,10 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
       />
       
       {/* Main Content */}
-      <div className="flex-1 flex flex-col bg-gray-900 h-screen">
+      <div className="flex-1 flex flex-col bg-platform-canvas h-screen">
       {/* Header with Name and Save Button */}
-      <div className="border-b border-gray-800 bg-gray-900 px-6 py-4 flex items-center gap-4">
-        <div className="flex-1">
+      <div className="border-b border-platform-border bg-platform-canvas px-6 py-4 flex items-center gap-4 justify-between">
+        <div className="flex-1 min-w-0">
           <input
             type="text"
             value={agentName}
@@ -383,9 +422,19 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
               setAgentName(e.target.value);
             }}
             placeholder="Enter agent name..."
-            className="w-full bg-gray-800 text-white px-4 py-2 rounded-lg border border-gray-700 focus:outline-none focus:ring-2 focus:ring-primary-500"
+            className="w-full bg-platform-sidebar text-platform-ink px-4 py-2 rounded-lg border border-platform-border focus:outline-none focus:ring-2 focus:ring-platform-accent"
           />
         </div>
+        <div className="flex items-center gap-2 flex-shrink-0">
+          {currentAgent?.id != null && (
+            <span
+              className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-platform-sidebar border border-platform-border/80 text-[10px] text-platform-muted font-mono select-all"
+              title={`agents.id — use this id in Supabase / API (${currentAgent.id})`}
+            >
+              <Hash size={10} />
+              {currentAgent.id}
+            </span>
+          )}
         <button
           type="button"
           onClick={(e) => {
@@ -397,7 +446,7 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
             }
           }}
           disabled={!agentName.trim() || !selectedModel || saving || loading}
-          className="px-4 py-2 bg-primary-600 hover:bg-primary-700 disabled:bg-gray-700 disabled:cursor-not-allowed text-white rounded-lg transition-colors flex items-center gap-2 font-medium"
+          className="px-4 py-2 bg-platform-accent hover:bg-platform-accent-hover disabled:bg-platform-hover disabled:cursor-not-allowed text-platform-accent-text rounded-lg transition-colors flex items-center gap-2 font-medium"
           title={loading ? 'Loading models...' : !agentName.trim() ? 'Enter agent name' : !selectedModel ? 'Select a model' : ''}
         >
           {saving ? (
@@ -412,18 +461,19 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
             </>
           )}
         </button>
+        </div>
       </div>
 
       {/* Tabs */}
-      <div className="border-b border-gray-800 flex px-6">
+      <div className="border-b border-platform-border flex px-6">
         {tabs.map((tab) => (
           <button
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
             className={`px-4 py-3 border-b-2 transition-colors font-medium ${
               activeTab === tab.id
-                ? 'border-primary-600 text-white'
-                : 'border-transparent text-gray-400 hover:text-white'
+                ? 'border-platform-accent text-platform-ink'
+                : 'border-transparent text-platform-muted hover:text-platform-ink'
             }`}
           >
             {tab.label}
@@ -448,7 +498,7 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
                   }
                 }}
                 disabled={!agentName.trim() || !selectedModel || saving || loading}
-                className="px-4 py-2 bg-primary-600 hover:bg-primary-700 disabled:bg-gray-700 disabled:cursor-not-allowed text-white rounded-lg transition-colors flex items-center gap-2 font-medium"
+                className="px-4 py-2 bg-platform-accent hover:bg-platform-accent-hover disabled:bg-platform-hover disabled:cursor-not-allowed text-platform-accent-text rounded-lg transition-colors flex items-center gap-2 font-medium"
                 title={loading ? 'Loading models...' : !agentName.trim() ? 'Enter agent name' : !selectedModel ? 'Select a model' : ''}
               >
                 {saving ? (
@@ -467,7 +517,7 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
 
             {/* Model Dropdown */}
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">
+              <label className="block text-sm font-medium text-platform-muted mb-2">
                 Select Model
               </label>
               <select
@@ -477,7 +527,7 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
                   setSelectedModel(e.target.value);
                 }}
                 disabled={loading}
-                className="w-full bg-gray-800 text-white px-4 py-2 rounded-lg border border-gray-700 focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:opacity-50"
+                className="w-full bg-platform-sidebar text-platform-ink px-4 py-2 rounded-lg border border-platform-border focus:outline-none focus:ring-2 focus:ring-platform-accent disabled:opacity-50"
               >
                 <option value="">-- Select a model --</option>
                 {models.map((model) => (
@@ -487,20 +537,20 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
                 ))}
               </select>
               {selectedModel && (
-                <p className="text-xs text-gray-400 mt-1">Selected: {selectedModel}</p>
+                <p className="text-xs text-platform-muted mt-1">Selected: {selectedModel}</p>
               )}
             </div>
 
             {/* System Prompt Textarea */}
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">
+              <label className="block text-sm font-medium text-platform-muted mb-2">
                 System Prompt
               </label>
               <textarea
                 value={systemPrompt}
                 onChange={(e) => setSystemPrompt(e.target.value)}
                 placeholder="Enter the system prompt for your agent..."
-                className="w-full bg-gray-800 text-white px-4 py-3 rounded-lg border border-gray-700 focus:outline-none focus:ring-2 focus:ring-primary-500 resize-none"
+                className="w-full bg-platform-sidebar text-platform-ink px-4 py-3 rounded-lg border border-platform-border focus:outline-none focus:ring-2 focus:ring-platform-accent resize-none"
                 rows={15}
               />
             </div>
@@ -510,46 +560,78 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
         {activeTab === 'tool' && (
           <div className="max-w-4xl mx-auto space-y-6">
             <div>
-              <h3 className="text-lg font-semibold text-white mb-4">Available Tools</h3>
+              <h3 className="text-lg font-semibold text-platform-ink mb-4">Available Tools</h3>
               
               {tools.length === 0 ? (
-                <div className="text-center text-gray-500 py-8">
+                <div className="text-center text-platform-muted py-8">
                   <p>No tools available. Create tools in the "Create Tool" tab first.</p>
                 </div>
               ) : (
                 <div className="space-y-3">
                   {tools.map((tool) => {
                     const isConnected = selectedTools.includes(tool.id);
+                    const isKb = tool.implementation === KNOWLEDGE_BASE_IMPL;
+                    const topKValue =
+                      toolTopK[tool.id] ??
+                      clampTopK(tool.parameters?.top_k);
                     return (
                       <div
                         key={tool.id}
                         className={`p-4 rounded-lg border ${
                           isConnected
-                            ? 'bg-primary-900/30 border-primary-600'
-                            : 'bg-gray-800 border-gray-700'
+                            ? 'bg-violet-50 border-platform-accent'
+                            : 'bg-platform-sidebar border-platform-border'
                         }`}
                       >
-                        <div className="flex items-center justify-between">
-                          <div className="flex-1">
-                            <h4 className="font-semibold text-white">{tool.name}</h4>
-                            <p className="text-sm text-gray-400 mt-1">{tool.description}</p>
+                        <div className="flex items-center justify-between gap-4">
+                          <div className="flex-1 min-w-0">
+                            <h4 className="font-semibold text-platform-ink">{tool.name}</h4>
+                            <p className="text-sm text-platform-muted mt-1">{tool.description}</p>
                           </div>
                           {isConnected ? (
                             <button
                               onClick={() => handleDisconnectTool(tool.id)}
-                              className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg transition-colors text-sm"
+                              className="px-4 py-2 flex-shrink-0 bg-platform-error hover:opacity-90 text-platform-accent-text rounded-lg transition-colors text-sm"
                             >
                               Disconnect
                             </button>
                           ) : (
                             <button
                               onClick={() => handleConnectTool(tool.id)}
-                              className="px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white rounded-lg transition-colors text-sm"
+                              className="px-4 py-2 flex-shrink-0 bg-platform-accent hover:bg-platform-accent-hover text-platform-accent-text rounded-lg transition-colors text-sm"
                             >
                               Connect Tool
                             </button>
                           )}
                         </div>
+                        {isConnected && isKb && (
+                          <div className="mt-4 pt-4 border-t border-platform-accent/30">
+                            <label className="block text-xs font-medium text-platform-muted mb-2">
+                              Top-K (vector matches per search){' '}
+                              <span className="text-platform-muted font-normal">— saved with this agent</span>
+                            </label>
+                            <div className="flex items-center gap-4">
+                              <input
+                                type="range"
+                                min={1}
+                                max={20}
+                                step={1}
+                                value={topKValue}
+                                onChange={(e) =>
+                                  setToolTopK((prev) => ({
+                                    ...prev,
+                                    [tool.id]: clampTopK(Number(e.target.value)),
+                                  }))
+                                }
+                                className="flex-1 h-2 accent-platform-accent cursor-pointer"
+                              />
+                              <span className="text-sm font-mono text-platform-accent w-8 text-right">{topKValue}</span>
+                            </div>
+                            <p className="text-[11px] text-platform-muted mt-1.5">
+                              How many nearest chunks to retrieve from Qdrant (1–20). Use <strong className="text-platform-muted">Save Agent</strong> in the header to persist. The model can still pass a different top_k in a tool call to override for that turn.
+                            </p>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -564,20 +646,20 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
             <div className="grid grid-cols-2 gap-6 h-full">
               {/* Left: Input */}
               <div className="flex flex-col">
-                <label className="block text-sm font-medium text-gray-300 mb-2">
+                <label className="block text-sm font-medium text-platform-muted mb-2">
                   Test Question
                 </label>
                 <textarea
                   value={testQuestion}
                   onChange={(e) => setTestQuestion(e.target.value)}
                   placeholder="Enter your test question..."
-                  className="flex-1 bg-gray-800 text-white px-4 py-3 rounded-lg border border-gray-700 focus:outline-none focus:ring-2 focus:ring-primary-500 resize-none"
+                  className="flex-1 bg-platform-sidebar text-platform-ink px-4 py-3 rounded-lg border border-platform-border focus:outline-none focus:ring-2 focus:ring-platform-accent resize-none"
                   rows={10}
                 />
                 <button
                   onClick={handleTest}
                   disabled={!testQuestion.trim() || testLoading}
-                  className="mt-4 px-6 py-3 bg-primary-600 hover:bg-primary-700 disabled:bg-gray-700 disabled:cursor-not-allowed text-white rounded-lg transition-colors font-medium flex items-center justify-center gap-2"
+                  className="mt-4 px-6 py-3 bg-platform-accent hover:bg-platform-accent-hover disabled:bg-platform-hover disabled:cursor-not-allowed text-platform-accent-text rounded-lg transition-colors font-medium flex items-center justify-center gap-2"
                 >
                   {testLoading ? (
                     <>
@@ -593,13 +675,13 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
               {/* Right: Response */}
               <div className="flex flex-col">
                 <div className="flex items-center justify-between mb-2">
-                  <label className="block text-sm font-medium text-gray-300">
+                  <label className="block text-sm font-medium text-platform-muted">
                     Agent Response
                   </label>
                   {testTrace && testTrace.length > 0 && (
                     <button
                       onClick={() => setShowTraceModal(true)}
-                      className="flex items-center gap-2 px-3 py-1.5 text-sm bg-gray-800 hover:bg-gray-700 text-gray-300 rounded-lg transition-colors"
+                      className="flex items-center gap-2 px-3 py-1.5 text-sm bg-platform-sidebar hover:bg-platform-hover text-platform-muted rounded-lg transition-colors"
                       title="View agent thinking & traces"
                     >
                       <Brain size={16} />
@@ -607,11 +689,11 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
                     </button>
                   )}
                 </div>
-                <div className="flex-1 bg-gray-800 text-white px-4 py-3 rounded-lg border border-gray-700 overflow-y-auto">
+                <div className="flex-1 bg-platform-sidebar text-platform-ink px-4 py-3 rounded-lg border border-platform-border overflow-y-auto">
                   {testResponse ? (
                     <div className="whitespace-pre-wrap">{testResponse}</div>
                   ) : (
-                    <div className="text-gray-500">
+                    <div className="text-platform-muted">
                       Enter a test question and click &quot;Test Agent&quot;
                     </div>
                   )}
