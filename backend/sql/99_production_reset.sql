@@ -6,7 +6,7 @@
 --   Run this exactly once before going live.
 --   All development-time test data (orgs, users, agents, recipes, runs,
 --   conversations, messages, invitations) is deleted.
---   yashhonrao2024@gmail.com remains as the sole platform owner.
+--   The platform owner email configured in this script remains as the sole owner.
 --
 -- SAFETY GUARDS
 --   • Aborts if the platform owner is not found in public.users
@@ -15,6 +15,8 @@
 --
 -- HOW TO RUN
 --   Supabase Dashboard → SQL Editor → new query → paste → Run
+--
+-- EDIT BEFORE RUN: set owner_email in each DO block below to your real platform owner.
 --
 -- WARNING: THIS IS IRREVERSIBLE. Take a snapshot / backup first.
 -- =============================================================================
@@ -26,7 +28,7 @@ BEGIN;
 DO $$
 DECLARE
   owner_count INT;
-  owner_email TEXT := 'yashhonrao2024@gmail.com';
+  owner_email TEXT := 'platform-owner@example.com';
 BEGIN
   -- Platform owner must exist in public.users
   SELECT COUNT(*) INTO owner_count
@@ -78,7 +80,7 @@ DO $$
 DECLARE
   owner_auth_id UUID;
   owner_public_id TEXT;
-  owner_email TEXT := 'yashhonrao2024@gmail.com';
+  owner_email TEXT := 'platform-owner@example.com';
 BEGIN
   -- Resolve platform owner IDs
   SELECT a.id INTO owner_auth_id
@@ -102,7 +104,7 @@ END $$;
 DO $$
 DECLARE
   owner_public_id TEXT;
-  owner_email     TEXT := 'yashhonrao2024@gmail.com';
+  owner_email     TEXT := 'platform-owner@example.com';
   owner_auth_id   UUID;
 BEGIN
   SELECT a.id INTO owner_auth_id FROM auth.users a WHERE a.email = owner_email LIMIT 1;
@@ -131,7 +133,7 @@ BEGIN
   RAISE NOTICE '';
   RAISE NOTICE '════════════════════════════════════════════════';
   RAISE NOTICE '  Production reset complete.';
-  RAISE NOTICE '  Platform owner: yashhonrao2024@gmail.com';
+  RAISE NOTICE '  Platform owner: (see owner_email in script)';
   RAISE NOTICE '  All other data has been wiped.';
   RAISE NOTICE '  The database is ready for production.';
   RAISE NOTICE '════════════════════════════════════════════════';

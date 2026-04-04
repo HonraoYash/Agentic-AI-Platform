@@ -12,7 +12,7 @@ Supabase SQL Editor, in the order shown below.
 | 3 | `03_migrations_v2.sql` | Wires all existing tables to the org/auth layer: adds `hex_id` (24-char) + `org_id` + `created_by` + user context columns to every table. |
 | 4 | `04_storage_and_rls.sql` | Supabase Storage buckets (chat-attachments, recipe-documents, avatars) + storage_files tracking table + Row Level Security on every table. |
 | 5 | `05_storage_dashboard_setup.md` | Manual steps in Supabase Storage UI (not SQL) |
-| 6 | `06_bootstrap_platform_owner.sql` | **Run after your first sign-up** — makes yashhonrao2024@gmail.com the platform owner |
+| 6 | `06_bootstrap_platform_owner.sql` | **Run after your first sign-up** — edit the owner email inside the file, then grants platform owner |
 | 7 | `07_fix_auth_trigger.sql` | Fixes the handle_new_auth_user trigger to gracefully handle errors |
 | 8 | `08_sync_auth_to_public_users.sql` | Syncs existing auth.users to public.users |
 | **PRE-PROD** | `99_production_reset.sql` | **Run once before launch** — wipes all dev data, keeps platform owner only |
@@ -22,7 +22,7 @@ Supabase SQL Editor, in the order shown below.
 
 ## How to Run
 
-1. Open [Supabase SQL Editor](https://supabase.com/dashboard/project/kqnckakldilgjhldzkio/sql)
+1. Open the [Supabase SQL Editor](https://supabase.com/dashboard) for your project
 2. Click **New query**
 3. Paste the **entire content** of a single file
 4. Click **Run** (click "Run this query" if the destructive-operations warning appears — it is safe)
@@ -118,7 +118,7 @@ If you only have one Supabase project, run `99_production_reset.sql` in the SQL 
 **immediately before** pointing your production domain at the backend. It:
 
 - Deletes all test organizations, users, agents, recipes, conversations, messages
-- Deletes all auth.users except `yashhonrao2024@gmail.com`
+- Deletes all auth.users except the platform owner email configured in that script
 - Resets integer sequences (agent IDs start at 1 again)
 - Keeps you as the sole platform owner with your `platform_admins` row intact
 

@@ -2,8 +2,8 @@
 -- Bootstrap: Designate the Platform Owner
 -- File: 06_bootstrap_platform_owner.sql
 --
--- Run this ONCE in Supabase SQL Editor after signing up with
--- yashhonrao2024@gmail.com at the app.
+-- Run this ONCE in Supabase SQL Editor after signing up with the SAME email you
+-- set below (edit v_email before running — do not commit your real address to a public repo).
 --
 -- What this does:
 --   1. Auto-syncs your auth.users row into public.users if missing
@@ -18,7 +18,7 @@ DECLARE
     v_auth_id   uuid;
     v_user_id   text;
     v_org_id    text := '000000000000000000000001';
-    v_email     text := 'yashhonrao2024@gmail.com';
+    v_email     text := 'platform-owner@example.com';
 BEGIN
     -- ── Step 1: Ensure the auth user exists ────────────────────────────────
     SELECT id INTO v_auth_id
@@ -86,4 +86,5 @@ FROM   public.platform_admins  pa
 JOIN   public.users             u  ON u.id    = pa.user_id
 LEFT JOIN public.organization_members om ON om.user_id = pa.user_id
 LEFT JOIN public.organizations       o  ON o.id       = om.org_id
-WHERE  u.email = 'yashhonrao2024@gmail.com';
+-- Must match v_email in the block above
+WHERE  u.email = 'platform-owner@example.com';

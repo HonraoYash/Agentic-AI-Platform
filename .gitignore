@@ -5,6 +5,12 @@
 !.env.*.example
 *.local
 !*.local.example
+.envrc
+
+# Frontend env variants (Vite)
+frontend/.env
+frontend/.env.*
+!frontend/.env*.example
 
 # ── macOS ────────────────────────────────────────────────────────────────────
 .DS_Store
@@ -58,6 +64,18 @@ credentials/
 *.json.key
 *-sa.json
 *-service-account.json
+*.pem
+*.p12
+id_rsa
+id_rsa.pub
+*.keystore
+
+# ── Test / coverage ───────────────────────────────────────────────────────────
+.coverage
+htmlcov/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
 # ── Node / frontend ───────────────────────────────────────────────────────────
 node_modules/
