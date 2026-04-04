@@ -95,6 +95,14 @@ BUILTIN_TOOL_REGISTRY: dict[str, tuple[str, dict[str, Any], Callable[..., dict]]
                     "minimum": 1,
                     "maximum": 20,
                 },
+                "use_hybrid": {
+                    "type": "boolean",
+                    "description": (
+                        "If true, merge dense vector search with full-text search on chunk text (RRF). "
+                        "Defaults to the tool setting from Create Agent when omitted."
+                    ),
+                    "default": False,
+                },
             },
             "required": ["query"],
         },

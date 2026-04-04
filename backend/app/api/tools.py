@@ -79,6 +79,8 @@ async def create_builtin_tool(req: CreateBuiltinToolRequest, db: Session = Depen
             params_out["embedding_provider"] = req.embedding_provider.strip().lower()
         if "top_k" not in params_out:
             params_out["top_k"] = 5
+        if "use_hybrid" not in params_out:
+            params_out["use_hybrid"] = False
     tool = ToolCreate(
         name=tool_name,
         description=tool_description,

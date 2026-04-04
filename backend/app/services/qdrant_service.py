@@ -274,17 +274,184 @@ class QdrantService:
         for hit in raw:
             if not isinstance(hit, dict):
                 continue
-            payload = hit.get("payload") if isinstance(hit.get("payload"), dict) else {}
+            out.append(QdrantService._hit_from_payload(hit.get("id"), hit.get("score"), hit.get("payload")))
+        return out, None
+
+    @staticmethod
+    def _hit_from_payload(
+        point_id: Any,
+        score: Any,
+        payload_raw: Any,
+    ) -> dict[str, Any]:
+        payload = payload_raw if isinstance(payload_raw, dict) else {}
+        return {
+            "id": point_id,
+            "score": score,
+            "document_name": payload.get("document_name"),
+            "chunk_id": payload.get("chunk_id"),
+            "chunk_text": payload.get("chunk_text"),
+        }
+
+    @staticmethod
+    def ensure_payload_text_index(
+        collection_name: str,
+        field_name: str = "chunk_text",
+        endpoint: str | None = None,
+        api_key: str | None = None,
+    ) -> tuple[bool, str | None]:
+        """
+        Create a full-text payload index on ``field_name`` if possible.
+
+        Required for MatchText scroll used in hybrid search. Safe to call
+        repeatedly; failures are non-fatal (hybrid falls back to dense-only).
+        """
+        base, key = QdrantService._base_and_key(endpoint, api_key)
+        if not base:
+            return False, "Qdrant endpoint is not configured."
+        url = f"{base}/collections/{collection_name}/index"
+        # "text" enables full-text MatchText on the payload field (see scroll_points_match_text).
+        body = {"field_name": field_name, "field_schema": "text"}
+        try:
+            with httpx.Client(timeout=60.0) as c:
+                r = c.put(url, headers=QdrantService._headers(key), json=body)
+                if r.status_code in (200, 201):
+                    return True, None
+                txt = (r.text or "")[:500]
+                # Already exists / conflict — treat as OK for hybrid path
+                if r.status_code in (400, 409) and (
+                    "already exists" in txt.lower()
+                    or "already been created" in txt.lower()
+                    or "duplicate" in txt.lower()
+                ):
+                    return True, None
+                if r.status_code >= 300:
+                    return False, f"HTTP {r.status_code}: {txt}"
+        except Exception as exc:
+            return False, str(exc)
+        return True, None
+
+    @staticmethod
+    def scroll_points_match_text(
+        collection_name: str,
+        text_query: str,
+        limit: int = 40,
+        endpoint: str | None = None,
+        api_key: str | None = None,
+        field_name: str = "chunk_text",
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        """Full-text match on payload field (requires text index). Returns hits without dense scores."""
+        base, key = QdrantService._base_and_key(endpoint, api_key)
+        if not base:
+            return [], "Qdrant endpoint is not configured."
+        q = (text_query or "").strip()
+        if not q:
+            return [], None
+        lim = max(1, min(int(limit), 200))
+        url = f"{base}/collections/{collection_name}/points/scroll"
+        body: dict[str, Any] = {
+            "filter": {"must": [{"key": field_name, "match": {"text": q}}]},
+            "limit": lim,
+            "with_payload": True,
+            "with_vector": False,
+        }
+        try:
+            with httpx.Client(timeout=45.0) as c:
+                r = c.post(url, headers=QdrantService._headers(key), json=body)
+                if r.status_code >= 300:
+                    return [], f"HTTP {r.status_code}: {(r.text or '')[:400]}"
+                data = r.json()
+        except Exception as exc:
+            return [], str(exc)
+        points = (data.get("result") or {}).get("points") or []
+        out: list[dict[str, Any]] = []
+        for pt in points:
+            if not isinstance(pt, dict):
+                continue
             out.append(
-                {
-                    "id": hit.get("id"),
-                    "score": hit.get("score"),
-                    "document_name": payload.get("document_name"),
-                    "chunk_id": payload.get("chunk_id"),
-                    "chunk_text": payload.get("chunk_text"),
-                }
+                QdrantService._hit_from_payload(pt.get("id"), None, pt.get("payload"))
             )
         return out, None
+
+    @staticmethod
+    def _rrf_merge_hits(
+        lists: list[list[dict[str, Any]]],
+        final_limit: int,
+        k: int = 60,
+    ) -> list[dict[str, Any]]:
+        """Reciprocal rank fusion over hit lists (uses ``id`` as key)."""
+        scores: dict[Any, float] = {}
+        best_row: dict[Any, dict[str, Any]] = {}
+        for lst in lists:
+            if not lst:
+                continue
+            for rank, row in enumerate(lst, start=1):
+                iid = row.get("id")
+                if iid is None:
+                    continue
+                scores[iid] = scores.get(iid, 0.0) + 1.0 / (k + rank)
+                if iid not in best_row:
+                    best_row[iid] = dict(row)
+        ordered_ids = sorted(scores.keys(), key=lambda x: scores[x], reverse=True)
+        out: list[dict[str, Any]] = []
+        for iid in ordered_ids[: max(1, final_limit)]:
+            row = dict(best_row.get(iid, {}))
+            row["id"] = iid
+            row["score"] = round(scores.get(iid, 0.0), 6)
+            out.append(row)
+        return out
+
+    @staticmethod
+    def search_points_hybrid(
+        collection_name: str,
+        query_vector: list[float],
+        query_text: str,
+        limit: int = 5,
+        endpoint: str | None = None,
+        api_key: str | None = None,
+        vector_name: str | None = None,
+        prefetch_multiplier: int = 4,
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        """
+        Dense vector search + full-text payload match, fused with RRF.
+
+        If the text index cannot be created or scroll fails, returns dense-only
+        results trimmed to ``limit`` (best-effort fallback).
+        """
+        tk = max(1, min(int(limit), 50))
+        prefetch = min(50, max(tk, tk * max(2, prefetch_multiplier)))
+        dense_hits, derr = QdrantService.search_points(
+            collection_name,
+            query_vector,
+            limit=prefetch,
+            endpoint=endpoint,
+            api_key=api_key,
+            vector_name=vector_name,
+        )
+        if derr:
+            return [], derr
+
+        text_hits: list[dict[str, Any]] = []
+        qtxt = (query_text or "").strip()
+        if qtxt:
+            _, ierr = QdrantService.ensure_payload_text_index(
+                collection_name, endpoint=endpoint, api_key=api_key
+            )
+            if not ierr:
+                text_hits, terr = QdrantService.scroll_points_match_text(
+                    collection_name,
+                    qtxt,
+                    limit=prefetch,
+                    endpoint=endpoint,
+                    api_key=api_key,
+                )
+                if terr:
+                    text_hits = []
+
+        if not text_hits:
+            return dense_hits[:tk], None
+
+        merged = QdrantService._rrf_merge_hits([dense_hits, text_hits], final_limit=tk)
+        return merged, None
 
     # ── Point upsert ─────────────────────────────────────────────────────────
 

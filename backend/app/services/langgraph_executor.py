@@ -740,7 +740,17 @@ Do NOT mention whether you invoked or skipped a tool unless the user explicitly 
                 "according to the notes",
             )
         ):
-            return (kb_tool.name, {"query": latest_question, "top_k": 5})
+            kbp = kb_tool.parameters if isinstance(kb_tool.parameters, dict) else {}
+            try:
+                tk = max(1, min(20, int(kbp.get("top_k", 5))))
+            except (TypeError, ValueError):
+                tk = 5
+            uh = kbp.get("use_hybrid", False)
+            if isinstance(uh, str):
+                uh = uh.strip().lower() in ("1", "true", "yes", "on")
+            else:
+                uh = bool(uh)
+            return (kb_tool.name, {"query": latest_question, "top_k": tk, "use_hybrid": uh})
 
         nano_tool = by_impl.get("nano banana") or by_name.get("Nano Banana")
         if not nano_tool:

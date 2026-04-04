@@ -33,6 +33,8 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
   const [selectedTools, setSelectedTools] = useState<number[]>([]);
   /** Per Knowledge Base tool id: max vector hits (1–20). Persisted in Tool.parameters.top_k */
   const [toolTopK, setToolTopK] = useState<Record<number, number>>({});
+  /** Per Knowledge Base tool id: dense + full-text RRF in Qdrant. Persisted in Tool.parameters.use_hybrid */
+  const [toolKbHybrid, setToolKbHybrid] = useState<Record<number, boolean>>({});
   const [testQuestion, setTestQuestion] = useState('');
   const [testResponse, setTestResponse] = useState('');
   const [testLoading, setTestLoading] = useState(false);
@@ -162,6 +164,7 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
       setSystemPrompt('');
       setSelectedTools([]);
       setToolTopK({});
+      setToolKbHybrid({});
     }
   };
 
@@ -170,16 +173,23 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
       const response = await toolsAPI.getByAgent(agentId);
       setSelectedTools(response.data.map((tool) => tool.id));
       const nextTopK: Record<number, number> = {};
+      const nextHybrid: Record<number, boolean> = {};
       for (const t of response.data) {
         if (t.implementation === KNOWLEDGE_BASE_IMPL) {
           nextTopK[t.id] = clampTopK(t.parameters?.top_k);
+          const uh = t.parameters?.use_hybrid;
+          nextHybrid[t.id] =
+            uh === true ||
+            (typeof uh === 'string' && ['true', '1', 'yes', 'on'].includes(uh.toLowerCase()));
         }
       }
       setToolTopK(nextTopK);
+      setToolKbHybrid(nextHybrid);
     } catch (error) {
       console.error('Error loading agent tools:', error);
       setSelectedTools([]);
       setToolTopK({});
+      setToolKbHybrid({});
     }
   };
 
@@ -235,7 +245,16 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
             const t = tools.find((x) => x.id === toolId);
             if (t?.implementation === KNOWLEDGE_BASE_IMPL) {
               const k = clampTopK(toolTopK[toolId] ?? t.parameters?.top_k);
-              const mergedParams = { ...(t.parameters || {}), top_k: k };
+              const hybrid =
+                toolKbHybrid[toolId] ??
+                (() => {
+                  const uh = t.parameters?.use_hybrid;
+                  return (
+                    uh === true ||
+                    (typeof uh === 'string' && ['true', '1', 'yes', 'on'].includes(uh.toLowerCase()))
+                  );
+                })();
+              const mergedParams = { ...(t.parameters || {}), top_k: k, use_hybrid: Boolean(hybrid) };
               await toolsAPI.update(toolId, { agent_id: savedAgent.id, parameters: mergedParams });
             } else {
               await toolsAPI.update(toolId, { agent_id: savedAgent.id });
@@ -328,6 +347,14 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
           ...prev,
           [toolId]: prev[toolId] ?? clampTopK(t.parameters?.top_k),
         }));
+        const uh = t.parameters?.use_hybrid;
+        const initialHybrid =
+          uh === true ||
+          (typeof uh === 'string' && ['true', '1', 'yes', 'on'].includes(uh.toLowerCase()));
+        setToolKbHybrid((prev) => ({
+          ...prev,
+          [toolId]: prev[toolId] ?? initialHybrid,
+        }));
       }
     }
   };
@@ -336,6 +363,10 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
     setSelectedTools(selectedTools.filter((id) => id !== toolId));
     setToolTopK((prev) => {
       const { [toolId]: _, ...rest } = prev;
+      return rest;
+    });
+    setToolKbHybrid((prev) => {
+      const { [toolId]: __, ...rest } = prev;
       return rest;
     });
   };
@@ -574,6 +605,13 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
                     const topKValue =
                       toolTopK[tool.id] ??
                       clampTopK(tool.parameters?.top_k);
+                    const hybridValue =
+                      toolKbHybrid[tool.id] ??
+                      (tool.parameters?.use_hybrid === true ||
+                        (typeof tool.parameters?.use_hybrid === 'string' &&
+                          ['true', '1', 'yes', 'on'].includes(
+                            String(tool.parameters.use_hybrid).toLowerCase(),
+                          )));
                     return (
                       <div
                         key={tool.id}
@@ -605,31 +643,83 @@ const CreateAgent: React.FC<CreateAgentProps> = ({ onAgentCreated }) => {
                           )}
                         </div>
                         {isConnected && isKb && (
-                          <div className="mt-4 pt-4 border-t border-platform-accent/30">
-                            <label className="block text-xs font-medium text-platform-muted mb-2">
-                              Top-K (vector matches per search){' '}
-                              <span className="text-platform-muted font-normal">— saved with this agent</span>
-                            </label>
-                            <div className="flex items-center gap-4">
-                              <input
-                                type="range"
-                                min={1}
-                                max={20}
-                                step={1}
-                                value={topKValue}
-                                onChange={(e) =>
-                                  setToolTopK((prev) => ({
+                          <div className="mt-4 pt-4 border-t border-platform-accent/30 space-y-4">
+                            <div>
+                              <label className="block text-xs font-medium text-platform-muted mb-2">
+                                Top-K (vector matches per search){' '}
+                                <span className="text-platform-muted font-normal">— saved with this agent</span>
+                              </label>
+                              <div className="flex items-center gap-4">
+                                <input
+                                  type="range"
+                                  min={1}
+                                  max={20}
+                                  step={1}
+                                  value={topKValue}
+                                  onChange={(e) =>
+                                    setToolTopK((prev) => ({
+                                      ...prev,
+                                      [tool.id]: clampTopK(Number(e.target.value)),
+                                    }))
+                                  }
+                                  className="flex-1 cursor-pointer range-platform-highlight"
+                                  style={
+                                    {
+                                      ['--range-fill' as string]: `${((topKValue - 1) / 19) * 100}%`,
+                                    } as React.CSSProperties
+                                  }
+                                />
+                                <span className="text-sm font-mono text-platform-highlight w-8 text-right tabular-nums">
+                                  {topKValue}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-platform-muted mt-1.5">
+                                How many nearest chunks to retrieve from Qdrant (1–20). Use{' '}
+                                <strong className="text-platform-muted">Save Agent</strong> in the header to
+                                persist. The model can still pass a different top_k in a tool call to override for
+                                that turn.
+                              </p>
+                            </div>
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0 pr-2">
+                                <span className="text-xs font-medium text-platform-muted block">
+                                  Hybrid search{' '}
+                                  <span className="text-platform-muted font-normal">— saved with this agent</span>
+                                </span>
+                                <p className="text-[11px] text-platform-muted mt-1">
+                                  Combine dense vectors with full-text match on chunk text (RRF).
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={hybridValue}
+                                aria-label={hybridValue ? 'Hybrid search on' : 'Hybrid search off'}
+                                onClick={() =>
+                                  setToolKbHybrid((prev) => ({
                                     ...prev,
-                                    [tool.id]: clampTopK(Number(e.target.value)),
+                                    [tool.id]: !hybridValue,
                                   }))
                                 }
-                                className="flex-1 h-2 accent-platform-accent cursor-pointer"
-                              />
-                              <span className="text-sm font-mono text-platform-accent w-8 text-right">{topKValue}</span>
+                                className={`relative inline-flex h-7 w-12 flex-shrink-0 cursor-pointer rounded-full border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-platform-highlight focus-visible:ring-offset-2 focus-visible:ring-offset-violet-50 ${
+                                  hybridValue ? '' : 'bg-platform-hover border-platform-border-input'
+                                }`}
+                                style={
+                                  hybridValue
+                                    ? {
+                                        backgroundColor: 'var(--text-highlight)',
+                                        borderColor: 'var(--text-highlight)',
+                                      }
+                                    : undefined
+                                }
+                              >
+                                <span
+                                  className={`pointer-events-none inline-block h-6 w-6 transform rounded-full bg-platform-canvas shadow mt-0.5 transition ${
+                                    hybridValue ? 'translate-x-5' : 'translate-x-0.5'
+                                  }`}
+                                />
+                              </button>
                             </div>
-                            <p className="text-[11px] text-platform-muted mt-1.5">
-                              How many nearest chunks to retrieve from Qdrant (1–20). Use <strong className="text-platform-muted">Save Agent</strong> in the header to persist. The model can still pass a different top_k in a tool call to override for that turn.
-                            </p>
                           </div>
                         )}
                       </div>

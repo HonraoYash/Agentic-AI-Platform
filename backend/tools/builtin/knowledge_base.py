@@ -8,9 +8,20 @@ from app.services.qdrant_service import QdrantService
 from app.services.recipe_executor import RecipeExecutor
 
 
+def _coerce_bool(v: Any, default: bool = False) -> bool:
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, str):
+        return v.strip().lower() in ("1", "true", "yes", "on")
+    if isinstance(v, (int, float)):
+        return bool(v)
+    return default
+
+
 def execute_knowledge_base_search(
     query: str = "",
     top_k: int = 5,
+    use_hybrid: bool = False,
     collection_name: str = "",
     embedding_model: str = "",
     embedding_provider: str = "google",
@@ -76,13 +87,25 @@ def execute_knowledge_base_search(
     except (TypeError, ValueError):
         tk = 5
 
-    hits, search_err = QdrantService.search_points(
-        coll,
-        vector,
-        limit=tk,
-        endpoint=endpoint,
-        api_key=key,
-    )
+    hybrid = _coerce_bool(use_hybrid, False)
+
+    if hybrid:
+        hits, search_err = QdrantService.search_points_hybrid(
+            coll,
+            vector,
+            q,
+            limit=tk,
+            endpoint=endpoint,
+            api_key=key,
+        )
+    else:
+        hits, search_err = QdrantService.search_points(
+            coll,
+            vector,
+            limit=tk,
+            endpoint=endpoint,
+            api_key=key,
+        )
     if search_err:
         return {"error": search_err, "matches": []}
 
@@ -91,5 +114,6 @@ def execute_knowledge_base_search(
         "collection_name": coll,
         "embedding_model": model,
         "embedding_provider": prov,
+        "use_hybrid": hybrid,
         "matches": hits,
     }
