@@ -27,7 +27,8 @@ class ConversationCreate(BaseModel):
 class MessageCreate(BaseModel):
     role: str   # user | assistant | system
     content: str
-    trace: list[dict[str, Any]] | None = None  # assistant-only: execution trace from /chat
+    trace: list[dict[str, Any]] | None = None  # assistant-only: legacy inline trace
+    langsmith_run_id: str | None = None  # assistant-only: LangSmith root run id
 
 
 class ConversationResponse(BaseModel):
@@ -107,6 +108,7 @@ async def add_message(
         role=payload.role,
         content=payload.content,
         trace=payload.trace,
+        langsmith_run_id=payload.langsmith_run_id,
     )
     return {
         "id": str(msg.id),
@@ -114,6 +116,7 @@ async def add_message(
         "content": msg.content,
         "timestamp": msg.created_at.isoformat() if msg.created_at else None,
         "trace": msg.trace_json,
+        "langsmith_run_id": msg.langsmith_run_id,
     }
 
 

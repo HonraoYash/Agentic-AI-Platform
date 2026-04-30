@@ -30,6 +30,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    String,
     Text,
     UniqueConstraint,
     text,
@@ -301,7 +302,8 @@ class WsMessage(SupabaseBase):
     workspace_id    = Column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="SET NULL"), nullable=True)
     role            = Column(Text, nullable=False)    # user | assistant | system
     content         = Column(Text, nullable=False)
-    trace_json      = Column(JSONB, nullable=True)    # per-assistant-message execution trace (JSON array)
+    trace_json          = Column(JSONB, nullable=True)    # per-assistant-message execution trace (JSON array)
+    langsmith_run_id    = Column(String(64), nullable=True)
     created_at      = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     conversation = relationship("WsConversation", back_populates="messages")

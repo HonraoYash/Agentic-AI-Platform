@@ -13,7 +13,7 @@ from app.schemas.pydantic_models import (
 )
 from app.services.tool_service import ToolService
 from app.services.tool_executor import ToolExecutor
-from tools.builtin.registry import KNOWLEDGE_BASE_NAME, list_available_builtin_tools
+from tools.builtin.registry import BUILTIN_CAPABILITIES, KNOWLEDGE_BASE_NAME, list_available_builtin_tools
 
 router = APIRouter(prefix="/tools", tags=["tools"])
 
@@ -87,6 +87,7 @@ async def create_builtin_tool(req: CreateBuiltinToolRequest, db: Session = Depen
         tool_type="builtin",
         implementation=req.builtin_name,  # Store builtin type for execution lookup
         parameters=params_out,
+        capabilities=dict(BUILTIN_CAPABILITIES.get(req.builtin_name, {})),
         agent_id=req.agent_id,
     )
     existing = ToolService.get_tool_by_name(db, tool.name)

@@ -19,6 +19,7 @@ export interface Tool {
   tool_type: 'builtin' | 'custom';
   implementation: string | null;
   parameters: Record<string, any> | null;
+  capabilities?: Record<string, unknown> | null;
   agent_id: number | null;
   created_at: string;
   updated_at: string | null;
@@ -31,6 +32,8 @@ export interface ChatMessage {
   timestamp?: string;
   /** Per-assistant-message execution trace from the last /chat call (persisted in Supabase). */
   trace?: ChatTraceStep[];
+  /** LangSmith root run id for this assistant reply (persisted in Supabase). */
+  langsmith_run_id?: string;
 }
 
 export interface Conversation {
@@ -47,6 +50,7 @@ export interface ChatRequest {
   messages: ChatMessage[];
   stream?: boolean;
   include_trace?: boolean;
+  idempotency_key?: string;
 }
 
 export interface ChatTraceStep {
@@ -70,6 +74,25 @@ export interface ChatResponse {
   response: string;
   agent_id: number;
   trace?: ChatTraceStep[];
+  langsmith_run_id?: string | null;
+}
+
+/** Normalized payload from GET /agents/:id/messages/:mid/trace */
+export interface LangSmithTracePayload {
+  run_id: string;
+  status?: string | null;
+  total_tokens?: number | null;
+  total_cost?: number | null;
+  latency_ms?: number | null;
+  steps: Array<{
+    node: string;
+    start_time?: string | null;
+    latency_ms?: number | null;
+    input?: unknown;
+    output?: unknown;
+    error?: string | null;
+  }>;
+  langsmith_url?: string | null;
 }
 
 export type TabId = 'chat' | 'agent' | 'tool' | 'recipe' | 'admin';

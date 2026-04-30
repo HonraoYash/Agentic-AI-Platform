@@ -48,6 +48,7 @@ class ToolBase(BaseModel):
     tool_type: str = Field(..., pattern="^(builtin|custom)$")
     implementation: Optional[str] = None
     parameters: Optional[Dict[str, Any]] = None
+    capabilities: Optional[Dict[str, Any]] = None
 
 
 class ToolCreate(ToolBase):
@@ -62,6 +63,7 @@ class ToolUpdate(BaseModel):
     tool_type: Optional[str] = Field(None, pattern="^(builtin|custom)$")
     implementation: Optional[str] = None
     parameters: Optional[Dict[str, Any]] = None
+    capabilities: Optional[Dict[str, Any]] = None
     agent_id: Optional[int] = None
 
 
@@ -130,6 +132,7 @@ class ChatRequest(BaseModel):
     messages: List[ChatMessage]
     stream: bool = False
     include_trace: bool = False  # When True, response includes full execution trace
+    idempotency_key: Optional[str] = None  # Client UUID; duplicate within ~30s returns cached body
 
 
 class ChatTraceStep(BaseModel):
@@ -144,7 +147,8 @@ class ChatResponse(BaseModel):
     """Schema for chat response."""
     response: str
     agent_id: int
-    trace: Optional[List[ChatTraceStep]] = None  # Full execution trace when include_trace=True
+    trace: Optional[List[ChatTraceStep]] = None  # Optional legacy inline trace
+    langsmith_run_id: Optional[str] = None  # Root LangSmith run for this turn (store on assistant message)
 
 
 # Recipe Schemas

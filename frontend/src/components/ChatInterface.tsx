@@ -3,6 +3,7 @@ import { Send, Loader2, Brain, Paperclip, Trash2, X, Hash } from 'lucide-react';
 import { chatAPI, assetsAPI, API_ORIGIN } from '../services/api';
 import { conversationStorage } from '../services/conversationStorage';
 import TraceModal from './TraceModal';
+import LangSmithTraceModal from './LangSmithTraceModal';
 import type { Conversation, Agent, ChatTraceStep } from '../types';
 
 interface ChatInterfaceProps {
@@ -20,10 +21,12 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
   const [isLoading, setIsLoading] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [openTrace, setOpenTrace] = useState<ChatTraceStep[] | null>(null);
+  const [langSmithOpen, setLangSmithOpen] = useState<{ agentId: number; messageId: string } | null>(null);
   const [pendingImage, setPendingImage] = useState<{ imageId: string; url: string; name: string } | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const sendGuardRef = useRef(false);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -110,7 +113,11 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if ((!input.trim() && !pendingImage) || isLoading || isUploading || !agent) return;
+    if (sendGuardRef.current || isLoading || isUploading || !agent) return;
+    if (!input.trim() && !pendingImage) return;
+
+    sendGuardRef.current = true;
+    setIsLoading(true);
 
     // Ensure we have a conversation (create one if none exists)
     let currentConv = conversation;
@@ -133,12 +140,15 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
 
     // Add user message to Supabase and update local state
     const updatedConversation = await conversationStorage.addMessage(currentConv.id, userMessage);
-    if (!updatedConversation) return;
+    if (!updatedConversation) {
+      sendGuardRef.current = false;
+      setIsLoading(false);
+      return;
+    }
 
     onMessageUpdate(updatedConversation);
     setInput('');
     setPendingImage(null);
-    setIsLoading(true);
 
     try {
       const apiMessages = updatedConversation.messages
@@ -148,13 +158,22 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
           content: String(msg.content || ''),
         }));
 
-      const result = await chatAPI.chat(agent.id, apiMessages, { include_trace: true });
+      const idempotency_key =
+        typeof crypto !== 'undefined' && 'randomUUID' in crypto
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+      const result = await chatAPI.chat(agent.id, apiMessages, {
+        include_trace: true,
+        idempotency_key,
+      });
 
       if (result.response) {
         const assistantMessage = {
           role: 'assistant' as const,
           content: sanitizeAssistantContent(result.response),
           trace: result.trace && result.trace.length > 0 ? result.trace : undefined,
+          langsmith_run_id: result.langsmith_run_id || undefined,
         };
         const finalConversation = await conversationStorage.addMessage(
           updatedConversation.id,
@@ -174,6 +193,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
       );
       if (errorConversation) onMessageUpdate(errorConversation);
     } finally {
+      sendGuardRef.current = false;
       setIsLoading(false);
     }
   };
@@ -231,6 +251,13 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
       {openTrace && (
         <TraceModal trace={openTrace} onClose={() => setOpenTrace(null)} />
       )}
+      {langSmithOpen && (
+        <LangSmithTraceModal
+          agentId={langSmithOpen.agentId}
+          messageId={langSmithOpen.messageId}
+          onClose={() => setLangSmithOpen(null)}
+        />
+      )}
 
       {/* Messages Container - Above input */}
       <div
@@ -247,6 +274,9 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
         ) : (
           displayMessages.map((message) => {
             const parsed = extractMessageImages(message.content);
+            const assistantMetaPadding = Boolean(
+              message.role === 'assistant' && (message.trace?.length || message.langsmith_run_id),
+            );
             return (
               <div
                 key={message.id || `msg-${message.timestamp}`}
@@ -264,8 +294,8 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
                       type="button"
                       onClick={() => setOpenTrace(message.trace!)}
                       className="absolute top-2 left-2 p-1 rounded text-platform-accent hover:bg-platform-hover transition-colors"
-                      title="View traces for this reply"
-                      aria-label="View traces for this reply"
+                      title="View inline trace (legacy)"
+                      aria-label="View inline trace"
                     >
                       <Brain size={16} />
                     </button>
@@ -288,7 +318,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
                   {parsed.text && (
                     <div
                       className={`whitespace-pre-wrap break-words pr-7 ${
-                        message.role === 'assistant' && message.trace?.length ? 'pl-8' : ''
+                        assistantMetaPadding ? 'pl-8' : ''
                       }`}
                     >
                       {parsed.text}
@@ -297,7 +327,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
                   {parsed.imageUrls.length > 0 && (
                     <div
                       className={`${parsed.text ? 'mt-3' : ''} space-y-2 ${
-                        message.role === 'assistant' && message.trace?.length && !parsed.text ? 'pl-8' : ''
+                        assistantMetaPadding && !parsed.text ? 'pl-8' : ''
                       }`}
                     >
                       {parsed.imageUrls.map((url, idx) => (
@@ -310,6 +340,22 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({
                       ))}
                     </div>
                   )}
+                  {message.role === 'assistant' &&
+                    message.langsmith_run_id &&
+                    message.id &&
+                    agent && (
+                      <div className="mt-3 pl-8 pr-7">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLangSmithOpen({ agentId: agent.id, messageId: message.id! })
+                          }
+                          className="text-xs font-medium text-platform-accent hover:underline"
+                        >
+                          View trace (LangSmith)
+                        </button>
+                      </div>
+                    )}
                   {message.id && (
                     <div
                       className={`mt-2 text-[9px] font-mono text-platform-muted text-right select-all break-all ${

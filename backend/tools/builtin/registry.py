@@ -16,6 +16,21 @@ TREND_CONTEXT_SEARCH_NAME = "Trend Context Search"
 NANO_BANANA_NAME = "Nano Banana"
 KNOWLEDGE_BASE_NAME = "Knowledge Base"
 
+# Declarative hints for the agent loop (param backfill, optional image id) — not shown to the LLM.
+BUILTIN_CAPABILITIES: dict[str, dict[str, Any]] = {
+    TREND_CONTEXT_SEARCH_NAME: {"param_defaults_from_user_message": ["query"]},
+    KNOWLEDGE_BASE_NAME: {
+        "param_defaults_from_user_message": ["query"],
+        "inherit_parameter_defaults": ["top_k", "use_hybrid"],
+    },
+    NANO_BANANA_NAME: {
+        "param_defaults_from_user_message": ["prompt"],
+        "inject_latest_image_id": True,
+        "image_id_param": "image_id",
+    },
+    GOOGLE_TRENDS_NAME: {},
+}
+
 # Registry: tool name -> (description, parameters_schema, execute_fn)
 BUILTIN_TOOL_REGISTRY: dict[str, tuple[str, dict[str, Any], Callable[..., dict]]] = {
     GOOGLE_TRENDS_NAME: (

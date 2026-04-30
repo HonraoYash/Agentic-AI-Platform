@@ -103,6 +103,7 @@ class ConversationService:
         content: str,
         workspace_id: uuid.UUID = DEFAULT_WORKSPACE_ID,
         trace: list[dict[str, Any]] | None = None,
+        langsmith_run_id: str | None = None,
     ) -> WsMessage:
         msg = WsMessage(
             conversation_id=conversation_id,
@@ -110,6 +111,7 @@ class ConversationService:
             role=role,
             content=content,
             trace_json=trace,
+            langsmith_run_id=langsmith_run_id,
         )
         db.add(msg)
         # bump conversation updated_at in same transaction
@@ -158,6 +160,7 @@ class ConversationService:
                     "content": m.content,
                     "timestamp": m.created_at.isoformat() if m.created_at else None,
                     "trace": m.trace_json,
+                    "langsmith_run_id": m.langsmith_run_id,
                 }
                 for m in messages
             ],

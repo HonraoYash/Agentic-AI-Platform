@@ -1,5 +1,15 @@
 import axios, { AxiosResponse } from 'axios';
-import type { Agent, Tool, ChatMessage, ChatResponse, Recipe, RecipeRun, RecipeNode, RecipeEdge } from '../types';
+import type {
+  Agent,
+  Tool,
+  ChatMessage,
+  ChatResponse,
+  LangSmithTracePayload,
+  Recipe,
+  RecipeRun,
+  RecipeNode,
+  RecipeEdge,
+} from '../types';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000/api/v1';
 const WS_BASE_URL = import.meta.env.VITE_WS_BASE_URL || 'ws://localhost:8000';
@@ -31,6 +41,11 @@ export const agentsAPI = {
   create: (data: Partial<Agent>): Promise<AxiosResponse<Agent>> => api.post('/agents/', data),
   update: (id: number, data: Partial<Agent>): Promise<AxiosResponse<Agent>> => api.put(`/agents/${id}`, data),
   delete: (id: number): Promise<AxiosResponse<void>> => api.delete(`/agents/${id}`),
+  getMessageLangSmithTrace: (
+    agentId: number,
+    messageId: string,
+  ): Promise<AxiosResponse<LangSmithTracePayload>> =>
+    api.get(`/agents/${agentId}/messages/${messageId}/trace`),
 };
 
 // Available built-in tool template (for creation)
@@ -86,13 +101,14 @@ export const chatAPI = {
   chat: async (
     agentId: number,
     messages: ChatMessage[],
-    options?: { include_trace?: boolean }
+    options?: { include_trace?: boolean; idempotency_key?: string }
   ): Promise<ChatResponse> => {
     const response = await api.post<ChatResponse>('/chat/', {
       agent_id: agentId,
       messages,
       stream: false,
       include_trace: options?.include_trace ?? true,
+      idempotency_key: options?.idempotency_key,
     });
     return response.data;
   },

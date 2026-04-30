@@ -43,6 +43,7 @@ class Tool(Base):
     tool_type      = Column(String(50), nullable=False)   # builtin | custom
     implementation = Column(Text, nullable=True)
     parameters     = Column(JSON, nullable=True)
+    capabilities   = Column(JSON, nullable=True)
     agent_id       = Column(Integer, ForeignKey("agents.id"), nullable=True)
     created_at     = Column(DateTime(timezone=True), server_default=func.now())
     updated_at     = Column(DateTime(timezone=True), onupdate=func.now())

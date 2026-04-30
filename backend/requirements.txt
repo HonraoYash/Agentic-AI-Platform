@@ -13,16 +13,16 @@ psycopg2-binary==2.9.10
 langchain==0.3.15
 langchain-core==0.3.31
 langchain-community==0.3.14
-langgraph==0.2.60
 langchain-ollama==0.2.1
 langchain-google-genai==2.0.8
+langgraph>=0.2.0,<0.4.0
+langsmith>=0.1.0
+aioboto3>=13.0.0
 
 # Additional Dependencies
 pydantic==2.10.4
 pydantic-settings==2.7.0
 httpx==0.28.1
-boto3==1.35.36
-botocore==1.35.36
 python-multipart==0.0.12
 google-genai==0.7.0
 Pillow==10.4.0

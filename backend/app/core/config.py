@@ -1,4 +1,5 @@
 """Application configuration settings."""
+import os
 from pathlib import Path
 from typing import Optional
 
@@ -96,6 +97,11 @@ class Settings(BaseSettings):
     # Frontend URL (used in invitation email links)
     FRONTEND_URL: str = "http://localhost:5173"
 
+    # LangSmith — mirrored into os.environ so LangChain/LangGraph pick them up from .env via Settings
+    LANGCHAIN_TRACING_V2: Optional[str] = None
+    LANGCHAIN_API_KEY: Optional[str] = None
+    LANGCHAIN_PROJECT: Optional[str] = None
+
     # ── Primary database connection ───────────────────────────────────────────
     # Single source of truth for ALL SQLAlchemy connections (agents, tools,
     # recipes, conversations, workspace schema, alembic migrations).
@@ -107,5 +113,10 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+for _key in ("LANGCHAIN_TRACING_V2", "LANGCHAIN_API_KEY", "LANGCHAIN_PROJECT"):
+    _val = getattr(settings, _key, None)
+    if _val is not None and str(_val).strip() != "":
+        os.environ[_key] = str(_val)
 
 

@@ -4,6 +4,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from typing import AsyncIterator
 from app.core.database import get_db
+from app.core.chat_idempotency import get_cached_response, set_cached_response
 from app.schemas.pydantic_models import ChatRequest, ChatResponse, ChatMessage, ChatTraceStep
 from app.services.agent_service import AgentService
 from app.services.langgraph_executor import LangGraphExecutor
@@ -28,6 +29,12 @@ def _convert_messages(messages: list[ChatMessage]) -> list:
 @router.post("/", response_model=ChatResponse)
 async def chat(chat_request: ChatRequest, db: Session = Depends(get_db)):
     """Chat with an agent."""
+    idem_key = (chat_request.idempotency_key or "").strip()
+    if idem_key:
+        cached = get_cached_response(idem_key)
+        if cached is not None:
+            return ChatResponse(**cached)
+
     # Get agent
     agent = AgentService.get_agent(db, chat_request.agent_id)
     if not agent:
@@ -47,12 +54,20 @@ async def chat(chat_request: ChatRequest, db: Session = Depends(get_db)):
 
     # Execute agent
     executor = LangGraphExecutor(db)
-    response_text, trace = await executor.execute_async(
+    response_text, langsmith_run_id, trace = await executor.execute_async(
         agent, messages, include_trace=chat_request.include_trace
     )
 
     trace_steps = [ChatTraceStep(**s) for s in trace] if trace else None
-    return ChatResponse(response=response_text, agent_id=agent.id, trace=trace_steps)
+    out = ChatResponse(
+        response=response_text,
+        agent_id=agent.id,
+        trace=trace_steps,
+        langsmith_run_id=langsmith_run_id,
+    )
+    if idem_key:
+        set_cached_response(idem_key, out.model_dump())
+    return out
 
 
 @router.post("/stream")

@@ -32,6 +32,8 @@ function _backendConvToFrontend(raw: Record<string, unknown>): Conversation {
       content: m.content as string,
       timestamp: m.timestamp as string | undefined,
       trace: Array.isArray(m.trace) ? (m.trace as ChatTraceStep[]) : undefined,
+      langsmith_run_id:
+        typeof m.langsmith_run_id === 'string' && m.langsmith_run_id ? m.langsmith_run_id : undefined,
     })),
     createdAt: raw.createdAt as string,
     updatedAt: raw.updatedAt as string,
@@ -138,6 +140,9 @@ export const conversationStorage = {
       if (message.role === 'assistant' && message.trace?.length) {
         body.trace = message.trace;
       }
+      if (message.role === 'assistant' && message.langsmith_run_id) {
+        body.langsmith_run_id = message.langsmith_run_id;
+      }
       const { data } = await http.post<Record<string, unknown>>(
         `/conversations/${conversationId}/messages`,
         body,
@@ -149,6 +154,10 @@ export const conversationStorage = {
         content: message.content,
         timestamp: raw.timestamp as string | undefined,
         trace: Array.isArray(raw.trace) ? (raw.trace as ChatTraceStep[]) : message.trace,
+        langsmith_run_id:
+          typeof raw.langsmith_run_id === 'string' && raw.langsmith_run_id
+            ? raw.langsmith_run_id
+            : message.langsmith_run_id,
       };
       const updated: Conversation = {
         ...conv,
