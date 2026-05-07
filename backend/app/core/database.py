@@ -27,23 +27,13 @@ def _build_database_url() -> str:
     return db_url
 
 
+db_url = _build_database_url()
 engine = create_engine(
-    _build_database_url(),
+    db_url,
     pool_pre_ping=True,
+    pool_recycle=300,
     pool_size=5,
     max_overflow=10,
-    pool_recycle=120,
-    pool_use_lifo=True,
-    pool_timeout=30,
-    connect_args={
-        "connect_timeout": 10,
-        "keepalives": 1,
-        "keepalives_idle": 30,
-        "keepalives_interval": 10,
-        "keepalives_count": 5,
-        "application_name": "agentic-ai-platform",
-    },
-    echo=False,
 )
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

@@ -38,17 +38,28 @@ else:
 # ---------------------------------------------------------------------------
 # Database table initialisation
 # ---------------------------------------------------------------------------
-# Creates Agent, Tool, Recipe (recipe_configs), RecipeRun (recipe_run_jobs)
-# tables via SUPABASE_DB_URL on first startup.
-# Workspace-scoped tables (uuid-pk recipes, datasets, conversations…) are
-# managed exclusively via the SQL migration files in backend/sql/.
+# In local SQLite demo mode we rebuild schema from models to avoid drift from
+# older DB files (missing columns/tables causing noisy 500s in the UI).
+# In Supabase mode we keep the non-destructive create_all behavior.
 try:
-    Base.metadata.create_all(bind=engine)
-    logger.info("Database tables verified / created successfully.")
+    if settings.SUPABASE_DB_URL.startswith("sqlite"):
+        logger.warning("SQLite demo mode detected — rebuilding local schema from ORM models.")
+        Base.metadata.drop_all(bind=engine)
+        Base.metadata.create_all(bind=engine)
+        # SupabaseBase models use Postgres-specific types/defaults (UUID/JSONB/
+        # gen_random_uuid). Do not apply them against SQLite.
+        logger.info("SQLite schema rebuilt successfully.")
+    else:
+        # Creates Agent, Tool, Recipe (recipe_configs), RecipeRun (recipe_run_jobs)
+        # tables via SUPABASE_DB_URL on first startup.
+        # Workspace-scoped tables (uuid-pk recipes, datasets, conversations…)
+        # are managed exclusively via SQL migrations in backend/sql/.
+        Base.metadata.create_all(bind=engine)
+        logger.info("Database tables verified / created successfully.")
 except Exception as _db_init_err:
     logger.error(
         "Could not initialise database tables: %s\n"
-        "  ► Check that DATABASE_URL in backend/.env contains your actual\n"
+        "  ► Check that SUPABASE_DB_URL in backend/.env contains your actual\n"
         "    Supabase database password (replace YOUR_PASSWORD).\n"
         "  ► The server will still start but DB-dependent routes will fail.",
         _db_init_err,
